@@ -31,13 +31,53 @@ public struct SearchBook: Codable, Hashable, Identifiable, Sendable {
 
     public var id: String { bookURL }
 
-    /// Legado's `SearchBook.equals` compares `bookUrl` only.
+    /// Value equality covers every persisted field so search results publish
+    /// again when merged metadata (origins, name, cover, ...) changes: the
+    /// search model skips republishing while `books == visible`. `infoHtml`
+    /// and `tocHtml` are transient parse caches and are excluded from both
+    /// equality and hashing.
     public static func == (lhs: SearchBook, rhs: SearchBook) -> Bool {
         lhs.bookURL == rhs.bookURL
+            && lhs.origin == rhs.origin
+            && lhs.originName == rhs.originName
+            && lhs.type == rhs.type
+            && lhs.name == rhs.name
+            && lhs.author == rhs.author
+            && lhs.kind == rhs.kind
+            && lhs.coverURL == rhs.coverURL
+            && lhs.intro == rhs.intro
+            && lhs.wordCount == rhs.wordCount
+            && lhs.latestChapterTitle == rhs.latestChapterTitle
+            && lhs.tocURL == rhs.tocURL
+            && lhs.time == rhs.time
+            && lhs.originOrder == rhs.originOrder
+            && lhs.chapterWordCountText == rhs.chapterWordCountText
+            && lhs.chapterWordCount == rhs.chapterWordCount
+            && lhs.respondTime == rhs.respondTime
+            && lhs.origins == rhs.origins
+            && lhs.variables == rhs.variables
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(bookURL)
+        hasher.combine(origin)
+        hasher.combine(originName)
+        hasher.combine(type)
+        hasher.combine(name)
+        hasher.combine(author)
+        hasher.combine(kind)
+        hasher.combine(coverURL)
+        hasher.combine(intro)
+        hasher.combine(wordCount)
+        hasher.combine(latestChapterTitle)
+        hasher.combine(tocURL)
+        hasher.combine(time)
+        hasher.combine(originOrder)
+        hasher.combine(chapterWordCountText)
+        hasher.combine(chapterWordCount)
+        hasher.combine(respondTime)
+        hasher.combine(origins)
+        hasher.combine(variables)
     }
 
     public var variable: String? {

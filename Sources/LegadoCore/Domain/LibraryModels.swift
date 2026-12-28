@@ -52,14 +52,83 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
 
     public var id: String { bookUrl }
 
-    /// Legado's `Book.equals` compares `bookUrl` only. Every other field,
-    /// including the transient HTML caches, is ignored by equality and hashing.
+    /// Value equality covers every persisted field so the shelf, detail and
+    /// reader models keep noticing metadata and progress changes (they diff
+    /// books with `==`). `infoHtml`, `tocHtml` and `tocHtmlBaseURL` are
+    /// transient parse scratch space that never round-trips through storage,
+    /// so they are excluded from equality and hashing.
     public static func == (lhs: Book, rhs: Book) -> Bool {
         lhs.bookUrl == rhs.bookUrl
+            && lhs.tocUrl == rhs.tocUrl
+            && lhs.origin == rhs.origin
+            && lhs.originName == rhs.originName
+            && lhs.name == rhs.name
+            && lhs.author == rhs.author
+            && lhs.kind == rhs.kind
+            && lhs.customTag == rhs.customTag
+            && lhs.coverUrl == rhs.coverUrl
+            && lhs.customCoverUrl == rhs.customCoverUrl
+            && lhs.intro == rhs.intro
+            && lhs.customIntro == rhs.customIntro
+            && lhs.remark == rhs.remark
+            && lhs.charset == rhs.charset
+            && lhs.type == rhs.type
+            && lhs.group == rhs.group
+            && lhs.latestChapterTitle == rhs.latestChapterTitle
+            && lhs.latestChapterTime == rhs.latestChapterTime
+            && lhs.lastCheckTime == rhs.lastCheckTime
+            && lhs.lastCheckCount == rhs.lastCheckCount
+            && lhs.totalChapterNum == rhs.totalChapterNum
+            && lhs.durChapterTitle == rhs.durChapterTitle
+            && lhs.durChapterIndex == rhs.durChapterIndex
+            && lhs.durVolumeIndex == rhs.durVolumeIndex
+            && lhs.chapterInVolumeIndex == rhs.chapterInVolumeIndex
+            && lhs.durChapterPos == rhs.durChapterPos
+            && lhs.durChapterTime == rhs.durChapterTime
+            && lhs.wordCount == rhs.wordCount
+            && lhs.canUpdate == rhs.canUpdate
+            && lhs.order == rhs.order
+            && lhs.originOrder == rhs.originOrder
+            && lhs.variable == rhs.variable
+            && lhs.readConfig == rhs.readConfig
+            && lhs.syncTime == rhs.syncTime
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(bookUrl)
+        hasher.combine(tocUrl)
+        hasher.combine(origin)
+        hasher.combine(originName)
+        hasher.combine(name)
+        hasher.combine(author)
+        hasher.combine(kind)
+        hasher.combine(customTag)
+        hasher.combine(coverUrl)
+        hasher.combine(customCoverUrl)
+        hasher.combine(intro)
+        hasher.combine(customIntro)
+        hasher.combine(remark)
+        hasher.combine(charset)
+        hasher.combine(type)
+        hasher.combine(group)
+        hasher.combine(latestChapterTitle)
+        hasher.combine(latestChapterTime)
+        hasher.combine(lastCheckTime)
+        hasher.combine(lastCheckCount)
+        hasher.combine(totalChapterNum)
+        hasher.combine(durChapterTitle)
+        hasher.combine(durChapterIndex)
+        hasher.combine(durVolumeIndex)
+        hasher.combine(chapterInVolumeIndex)
+        hasher.combine(durChapterPos)
+        hasher.combine(durChapterTime)
+        hasher.combine(wordCount)
+        hasher.combine(canUpdate)
+        hasher.combine(order)
+        hasher.combine(originOrder)
+        hasher.combine(variable)
+        hasher.combine(readConfig)
+        hasher.combine(syncTime)
     }
 
     public var displayCoverURL: String? {

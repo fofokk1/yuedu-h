@@ -40,6 +40,9 @@ struct DetailPageCacheTests {
         info.name = "@CSS:h1@text"
         info.author = "@CSS:.author@text"
         info.tocUrl = "@CSS:a.toc@href"
+        // Android only lets the detail page rename the book when the source
+        // opts in with a non-blank canReName marker.
+        info.canReName = "1"
         source.ruleBookInfo = info
         var toc = TocRule()
         toc.chapterList = "@CSS:li.chapter"
@@ -186,7 +189,7 @@ struct DetailPageCacheTests {
         #expect(await transport.requestedPaths() == ["/search"])
     }
 
-    @Test func transientHTMLIsNeverEncodedAndEqualityUsesURLOnly() throws {
+    @Test func transientHTMLIsExcludedFromEncodingEqualityAndHash() throws {
         var book = Book(bookUrl: base + "/book", name: "甲", origin: "src")
         book.infoHtml = "<h1>甲</h1>"
         book.tocHtml = "<h1>甲</h1>"
@@ -201,13 +204,23 @@ struct DetailPageCacheTests {
         #expect(decoded.tocHtml == nil)
         #expect(decoded.tocHtmlBaseURL == nil)
 
+        // Transient page bodies never take part in equality or hashing.
         var changed = decoded
-        changed.name = "乙"
+        changed.infoHtml = "<h1>乙</h1>"
         changed.tocHtml = "不同的正文"
         changed.tocHtmlBaseURL = "https://elsewhere.example.test"
         #expect(changed == decoded)
         #expect(changed.hashValue == decoded.hashValue)
         #expect(Set<Book>([book, changed]).count == 1)
+
+        // Persisted fields stay in value equality so shelf, detail and reader
+        // models notice metadata and progress updates when they diff with ==.
+        var renamed = decoded
+        renamed.name = "乙"
+        #expect(renamed != decoded)
+        renamed = decoded
+        renamed.durChapterIndex = 3
+        #expect(renamed != decoded)
 
         var search = SearchBook(bookURL: base + "/book", origin: "src", originName: "源", type: 0, name: "甲")
         search.infoHtml = "<h1>甲</h1>"
@@ -221,11 +234,19 @@ struct DetailPageCacheTests {
         #expect(decodedSearch.tocHtml == nil)
 
         var other = decodedSearch
-        other.name = "丙"
         other.infoHtml = "正文"
         other.tocHtml = "另一页"
         #expect(other == decodedSearch)
         #expect(other.hashValue == decodedSearch.hashValue)
         #expect(Set<SearchBook>([search, other]).count == 1)
+
+        // Merged search metadata (origins, name, ...) must compare unequal so
+        // SearchViewModel republishes updated rows.
+        var merged = decodedSearch
+        merged.origins = [decodedSearch.origin, "另一个源"]
+        #expect(merged != decodedSearch)
+        merged = decodedSearch
+        merged.name = "丙"
+        #expect(merged != decodedSearch)
     }
 }
