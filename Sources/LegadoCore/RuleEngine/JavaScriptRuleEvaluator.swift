@@ -11,6 +11,11 @@ public struct RuleExecutionContext: Sendable {
     var cancellation: RuleExecutionCancellation?
     var requestTimeout: TimeInterval?
     var maximumResponseBytes: Int?
+    /// Explicit top-level bindings for scripts that are not ordinary extraction
+    /// rules (for example `event`/`result` in source callbacks). They are
+    /// installed after the standard bindings so absent book/chapter values can
+    /// be represented as JavaScript `null`, matching Legado's callback bridge.
+    var scriptBindings: [String: JSONValue] = [:]
 
     func checkCancellation() throws {
         try cancellation?.check()
@@ -566,6 +571,9 @@ public struct JavaScriptRuleEvaluator: Sendable {
             try installUpdatableBook(in: context, book: book, variables: box, refresher: bookRefresher)
         }
         installChapter(in: context, chapter: executionContext.chapter)
+        for (key, value) in executionContext.scriptBindings {
+            context.setObject(value.foundationObject, forKeyedSubscript: key as NSString)
+        }
         let articleObject = installRSSArticle(in: context, article: executionContext.rssArticle, variables: box)
         context.evaluateScript("""
             (function () {
