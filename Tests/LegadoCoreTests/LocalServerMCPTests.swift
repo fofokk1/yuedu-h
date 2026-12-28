@@ -181,7 +181,7 @@ struct LocalServerMCPTests {
         #expect(health.statusCode == 200)
         let index = await router.handle(LocalHTTPRequest(method: "GET", rawTarget: "/", path: "/"))
         #expect(index.statusCode == 200)
-        #expect(String(decoding: index.body, as: UTF8.self).contains("小浣熊阅读"))
+        #expect(String(decoding: index.body, as: UTF8.self).contains("阅读H"))
 
         // Missing or wrong token returns 401.
         let unauthorized = await router.handle(LocalHTTPRequest(method: "GET", rawTarget: "/getBookshelf", path: "/getBookshelf"))

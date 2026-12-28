@@ -272,7 +272,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         app.buttons["选择备份文件"].tap()
         openImportFixtureFolder(in: app)
         let exported = app.collectionViews["File View"].cells.matching(NSCompoundPredicate(orPredicateWithSubpredicates:
-            (started...finished).map { NSPredicate(format: "label BEGINSWITH %@", "小浣熊阅读-\($0)-") }
+            (started...finished).map { NSPredicate(format: "label BEGINSWITH %@", "阅读H-\($0)-") }
         )).firstMatch
         pick(exported)
         XCTAssertTrue(app.buttons["合并到当前书库"].waitForExistence(timeout: 10))

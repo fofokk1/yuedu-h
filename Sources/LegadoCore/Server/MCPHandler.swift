@@ -42,7 +42,7 @@ public protocol LocalServerDataProvider: Sendable {
 public struct MCPHandler: Sendable {
     public static let protocolVersion = "2025-03-26"
     public static let serverName = "legado-ios"
-    public static let serverTitle = "小浣熊阅读"
+    public static let serverTitle = "阅读H"
 
     private let provider: any LocalServerDataProvider
 
@@ -622,7 +622,7 @@ public struct MCPHandler: Sendable {
         return [
             tool(
                 name: "list_bookshelf",
-                description: "列出小浣熊阅读书架中的书籍、作者、阅读进度与备注。",
+                description: "列出阅读H书架中的书籍、作者、阅读进度与备注。",
                 properties: [
                     "query": ["type": "string", "description": "按书名、作者或备注筛选"],
                     "kind": ["type": "string", "enum": ["all", "local", "online", "comic", "audio"]],

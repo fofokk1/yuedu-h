@@ -2071,13 +2071,13 @@ private struct SettingsView: View {
     }
 
     private var supportSection: some View {
-        settingSection("项目与支持") {
-            Link(destination: AppIdentity.authorURL) {
-                settingRow("开发者 Aminark", icon: "person.crop.circle", isExternal: true)
+        settingSection("关于与致谢") {
+            Link(destination: AppIdentity.upstreamAuthorURL) {
+                settingRow("原作者 Aminark", icon: "person.crop.circle", isExternal: true)
             }
             .buttonStyle(.plain)
-            Link(destination: AppIdentity.projectURL) {
-                settingRow("GitHub 项目", icon: "chevron.left.forwardslash.chevron.right", isExternal: true)
+            Link(destination: AppIdentity.upstreamProjectURL) {
+                settingRow("上游项目 legado-ios", icon: "chevron.left.forwardslash.chevron.right", isExternal: true)
             }
             .buttonStyle(.plain)
             settingLink("其他设置", icon: "gearshape") { OtherSettingsView() }

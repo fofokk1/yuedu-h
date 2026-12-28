@@ -9,11 +9,17 @@
 
 在独立仓库根目录打开 `Legado.xcodeproj`，选择 `Legado` Scheme。真机运行需要自行设置签名团队；请勿将证书或描述文件提交到仓库。
 
+## 云端构建与未签名 IPA
+
+`.github/workflows/build-ipa.yml` 提供无需 Mac 的构建流程，可在 Actions 页面手动运行，也可推送与工程 `MARKETING_VERSION` 一致的 `v*` 标签。工作流从 `project.pbxproj` 读取版本和构建号，在 GitHub 托管的 `xcode-27` runner 上解析锁定的 Swift Package 依赖并编译 Release arm64 产物。
+
+打包前会检查应用名「阅读H」、包标识 `com.yueduh.reader`、版本号、最低 iOS 15.0、`iphoneos` 平台、arm64 架构、许可证资源、未签名状态、禁止混入的描述文件/签名目录与构建机绝对路径。手动运行只上传 Artifact；标签运行还会发布附带 `SHA256SUMS` 的 GitHub Release，并在之后触发 `Update AltStore Source`。工作流不保存任何证书，也不会生成已签名 IPA。
+
 ## iCloud Drive 自动目录
 
-默认构建兼容无 iCloud 权限的签名，用户可通过系统目录选择器授权。需要让 TestFlight 用户直接使用「iCloud Drive/Legado」时，发布团队应为 App ID 启用 iCloud Documents，在开发者账户关联容器 `iCloud.com.epiboly.legado`，并为归档构建设置 `LEGADO_CLOUD_ENTITLEMENTS=App/LegadoCloud.entitlements`。确认签名描述文件包含对应权限。若使用其他容器，请同步调整 entitlements、Info.plist 中的 NSUbiquitousContainers 和 DriveFolder.containerID。
+默认构建兼容无 iCloud 权限的签名，用户可通过系统目录选择器授权。需要让签名后的设备直接使用「iCloud Drive / 阅读H」时，发布者应为 App ID 启用 iCloud Documents，在开发者账户关联容器 `iCloud.com.yueduh.reader`，并为归档构建设置 `LEGADO_CLOUD_ENTITLEMENTS=App/LegadoCloud.entitlements`。确认签名描述文件包含对应权限。若使用其他容器，请同步调整 entitlements、Info.plist 中的 NSUbiquitousContainers 和 DriveFolder.containerID。
 
-首次选择 iCloud Drive 时，应用检查容器是否可用。系统将容器内的 `Documents` 显示为 Legado，备份和进度分别位于其下的 `LegadoBackups` 和 `bookProgress`。首次写入后在「文件」中确认。已授权的自选目录继续使用，原文件不会自动迁移。自动目录暂时不可用时会报告错误，避免静默写到其他位置。
+首次选择 iCloud Drive 时，应用检查容器是否可用。系统将容器内的 `Documents` 显示为 阅读H，备份和进度分别位于其下的 `LegadoBackups` 和 `bookProgress`。首次写入后在「文件」中确认。已授权的自选目录继续使用，原文件不会自动迁移。自动目录暂时不可用时会报告错误，避免静默写到其他位置。
 
 ## 阅读外观备份
 
@@ -130,25 +136,27 @@ python3 scripts/export-open-source.py /tmp/legado-ios-open-source
 
 ## 维护应用源
 
-`docs/altstore.json` 和正式版 Release 附件 `source.json` 使用同一份内容。客户端可订阅[仓库应用源](https://raw.githubusercontent.com/Aminark/legado-ios/main/docs/altstore.json)或[最新 Release 应用源](https://github.com/Aminark/legado-ios/releases/latest/download/source.json)。
+`docs/altstore.json` 和正式版 Release 附件 `source.json` 使用同一份内容，由首次成功发布后的应用源更新工作流生成。客户端可订阅仓库 `docs/altstore.json` 的 Raw 地址，或订阅某个 Release 的 `source.json` 地址。
 
 源仅列出最新正式版，同时提供 `versions` 和旧客户端使用的顶层版本字段。版本号、构建号、最低 iOS 版本和隐私权限从实际 IPA 的 `Info.plist` 读取，下载地址、发布日期和更新说明来自 GitHub Release。
 
-1. 新版发布时，先在 Release 草稿中上传唯一的未签名 `.ipa`，再发布正式版。
-2. 发布后，GitHub Actions 的 `Update AltStore Source` 工作流读取 latest 正式版及其 IPA，校验后上传 `source.json`，并将相同内容同步到默认分支的 `docs/altstore.json`。
+1. 新版发布时，推送与工程 `MARKETING_VERSION` 一致的 `v<版本>` 标签（例如 `v0.1.0`）。`Build unsigned IPA` 标签工作流会完成云端构建、发布唯一的未签名 `.ipa` 与 `SHA256SUMS`，随后触发 `Update AltStore Source`。手动维护时，也可在 Release 草稿中上传唯一的未签名 `.ipa`，再发布正式版并手动运行应用源工作流。
+2. `Update AltStore Source` 工作流读取 latest 正式版及其 IPA，校验后上传 `source.json`，并将相同内容同步到默认分支的 `docs/altstore.json`。
 3. 检查工作流结果并刷新客户端应用源。如果需要补发，可在工作流页面选择默认分支并点击 `Run workflow`。也可以按下方命令手动生成与上传。
 
-本地生成（需要 Python 3.9+；获取 Release 元数据时使用已登录的 GitHub CLI）：
+本地生成（需要 Python 3.9+；获取 Release 元数据时使用已登录的 GitHub CLI）。把 `OWNER/REPO` 换成你的 GitHub 仓库：
 
 ```sh
+repo=OWNER/REPO
 source_update_dir=$(mktemp -d)
-gh api repos/Aminark/legado-ios/releases/latest > "$source_update_dir/release.json"
+gh api "repos/$repo/releases/latest" > "$source_update_dir/release.json"
 source_release_tag=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag_name"])' "$source_update_dir/release.json")
-gh release download "$source_release_tag" --repo Aminark/legado-ios \
+gh release download "$source_release_tag" --repo "$repo" \
   --pattern '*.ipa' --dir "$source_update_dir"
 python3 scripts/update-altstore-source.py \
   --ipa "$source_update_dir/"*.ipa \
   --release "$source_update_dir/release.json" \
+  --repository "$repo" --branch main \
   --output "$source_update_dir/source.json"
 python3 -m unittest discover -s scripts/tests -v
 cp "$source_update_dir/source.json" docs/altstore.json
@@ -158,7 +166,7 @@ git diff -- docs/altstore.json
 确认版本及差异后，将源添加到该版本的 Release 附件：
 
 ```sh
-gh release upload "$source_release_tag" "$source_update_dir/source.json" --repo Aminark/legado-ios
+gh release upload "$source_release_tag" "$source_update_dir/source.json" --repo "$repo"
 ```
 
 脚本会核对包标识、Release 标签与 IPA 版本、文件大小，以及 Release 提供的 SHA-256（如有），避免源指向与本地检查不一致的包。当前生成器针对本项目无扩展、无额外 entitlement 的未签名 IPA；改用签名包、增加扩展或 entitlement 时，需要同步完善权限提取，生成器会拒绝带签名资源、描述文件或扩展的 IPA。

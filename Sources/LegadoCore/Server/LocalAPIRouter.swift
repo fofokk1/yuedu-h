@@ -38,7 +38,7 @@ public struct LocalAPIRouter: Sendable {
         if request.method == "GET" && request.path == "/health" {
             return .json([
                 "status": "ok",
-                "app": "小浣熊阅读",
+                "app": "阅读H",
                 "mcpEndpoint": "/mcp",
                 "allowWrite": config.allowWrite,
                 "requireToken": config.requireToken
@@ -436,7 +436,7 @@ public struct LocalAPIRouter: Sendable {
         <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width,initial-scale=1" />
-        <title>小浣熊阅读 · 局域网与 MCP 工作台</title>
+        <title>阅读H · 局域网与 MCP 工作台</title>
         <style>
           :root { color-scheme: light dark; --bg:#f7f5f0; --card:#ffffff; --ink:#221c18; --muted:#6f645b; --accent:#2f5c4f; --border:rgba(34,28,24,.12); }
           @media (prefers-color-scheme: dark) { :root { --bg:#161513; --card:#22201d; --ink:#f3efe9; --muted:#a89f95; --accent:#5fa790; --border:rgba(255,255,255,.12); } }
@@ -460,7 +460,7 @@ public struct LocalAPIRouter: Sendable {
         <body>
         <main>
           <section class="card">
-            <h1>小浣熊阅读 · 局域网与 MCP 工作台</h1>
+            <h1>阅读H · 局域网与 MCP 工作台</h1>
             <p>MCP 端点：<code>/mcp</code> · 权限：<span class="pill">\(allowWrite ? "允许写入" : "只读模式")</span> · 鉴权：<span class="pill">\(requireToken ? "需要 Bearer Token" : "局域网免 Token")</span></p>
             <div class="row">
               <input id="token" type="password" placeholder="粘贴 App 内显示的 Bearer Token（如已开启验证）" />

@@ -238,7 +238,7 @@ public actor LocalHTTPServer {
     public typealias Handler = @Sendable (LocalHTTPRequest) async -> LocalHTTPResponse
 
     private let handler: Handler
-    private let queue = DispatchQueue(label: "com.epiboly.legado.localServer", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.yueduh.reader.localServer", qos: .userInitiated)
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     public private(set) var boundPort: UInt16?

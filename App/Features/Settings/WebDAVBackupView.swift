@@ -278,7 +278,7 @@ private struct BackupLocationView: View {
             if coordinator.checkingContainer {
                 ProgressView("正在检查 iCloud Drive…")
             } else if coordinator.settings.driveFolder?.isAutomatic == true {
-                Label("iCloud Drive / Legado", systemImage: "folder")
+                Label("iCloud Drive / 阅读H", systemImage: "folder")
                 Button("更换文件夹") { choosingFolder = true }
                 Button("取消文件夹授权", role: .destructive) {
                     coordinator.settings.driveFolder = nil
@@ -296,7 +296,7 @@ private struct BackupLocationView: View {
             }
         } footer: {
             if coordinator.settings.driveFolder?.isAutomatic == true {
-                Text("备份和单本进度自动保存到 Legado 文件夹，由系统同步到同一 Apple 账户的设备。")
+                Text("备份和单本进度自动保存到 阅读H 文件夹，由系统同步到同一 Apple 账户的设备。")
             } else if !coordinator.checkingContainer {
                 Text("请在各设备选择 iCloud Drive 中同一个私人文件夹，首次授权后会记住位置。选择「我的 iPhone」或「我的 iPad」只会保存在本机。")
             }

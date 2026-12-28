@@ -19,7 +19,7 @@ cat > "$legado_fixture_app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>com.epiboly.legado.source-import-fixtures</string>
+    <key>CFBundleIdentifier</key><string>com.yueduh.reader.source-import-fixtures</string>
     <key>CFBundleExecutable</key><string>SourceImportFixtures</string>
     <key>CFBundleName</key><string>SourceImportFixtures</string>
     <key>CFBundleDisplayName</key><string>书源导入测试</string>
@@ -44,5 +44,5 @@ python3 "$legado_fixture_repo/scripts/fixtures/make-epub.py" "$legado_fixture_ap
 # The font stays in this local, simulator-only fixture.
 cp "/System/Library/Fonts/Supplemental/Arial.ttf" "$legado_fixture_app/Reader-Test.ttf"
 xcrun simctl install "$legado_fixture_device" "$legado_fixture_app"
-xcrun simctl launch --terminate-running-process "$legado_fixture_device" com.epiboly.legado.source-import-fixtures
+xcrun simctl launch --terminate-running-process "$legado_fixture_device" com.yueduh.reader.source-import-fixtures
 printf 'JSON, TXT, EPUB and TTF import fixtures are ready in Files > On My iPhone > 书源导入测试.\n'

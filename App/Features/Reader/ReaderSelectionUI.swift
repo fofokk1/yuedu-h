@@ -700,7 +700,7 @@ struct ReaderQuoteCardSheet: View {
             defer { isSaving = false }
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized || status == .limited else {
-                message = "请在系统设置中允许小浣熊阅读添加照片。"
+                message = "请在系统设置中允许阅读H添加照片。"
                 return
             }
             do {
@@ -753,7 +753,7 @@ struct ReaderQuoteCardSheet: View {
                 .foregroundColor: copper
             ]
             ("“" as NSString).draw(at: CGPoint(x: inset - 3, y: 22), withAttributes: marks)
-            ("小浣熊阅读" as NSString).draw(at: CGPoint(x: width - inset - 65, y: 37), withAttributes: [
+            ("阅读H" as NSString).draw(at: CGPoint(x: width - inset - 65, y: 37), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 11, weight: .medium), .kern: 2, .foregroundColor: sepia
             ])
             body.draw(x: inset, y: start)

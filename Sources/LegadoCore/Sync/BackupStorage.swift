@@ -13,11 +13,11 @@ public struct DriveFolder: Codable, Equatable, Sendable {
     let name: String
     let id: UUID
 
-    static let containerID = "iCloud.com.epiboly.legado"
+    static let containerID = "iCloud.com.yueduh.reader"
     var isAutomatic: Bool { bookmark == nil }
 
     private init() {
-        name = "Legado"
+        name = "阅读H"
         id = UUID()
         bookmark = nil
     }
@@ -70,7 +70,7 @@ enum DriveError: LocalizedError {
     case permission, downloading, conflict, unavailable
     var errorDescription: String? {
         switch self {
-        case .unavailable: "无法访问 Legado 的 iCloud 容器，请检查 iCloud Drive 是否已开启及应用签名权限。"
+        case .unavailable: "无法访问阅读H的 iCloud 容器，请检查 iCloud Drive 是否已开启及应用签名权限。"
         case .permission: "无法访问备份目录，请在「自动备份」中重新选择 iCloud Drive 文件夹。"
         case .downloading: "iCloud Drive 正在下载文件，请稍后重试。"
         case .conflict: "iCloud Drive 检测到多个文件版本，请先在「文件」中检查冲突。"

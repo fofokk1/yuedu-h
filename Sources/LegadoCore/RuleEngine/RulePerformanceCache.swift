@@ -128,7 +128,7 @@ final class ThreadLocalDOMCache {
         let cost: Int
     }
 
-    private static let threadDictionaryKey = "com.epiboly.legado.RuleEngine.ThreadLocalDOMCache"
+    private static let threadDictionaryKey = "com.yueduh.reader.RuleEngine.ThreadLocalDOMCache"
     private static let maxEntriesPerKind = 16
     private static let maxSingleDocumentBytes = 2 * 1_024 * 1_024
     private static let maxTotalBytesPerKind = 6 * 1_024 * 1_024

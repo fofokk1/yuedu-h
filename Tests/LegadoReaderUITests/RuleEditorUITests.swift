@@ -34,7 +34,7 @@ final class RuleEditorUITests: XCTestCase {
         let original = app.buttons["WebDAV"].isSelected ? "WebDAV" : "iCloud Drive"
         app.buttons["iCloud Drive"].tap()
         let choose = app.buttons["选择 iCloud Drive 文件夹"]
-        XCTAssertTrue(choose.waitForExistence(timeout: 5) || app.buttons["更换文件夹"].exists || app.staticTexts["iCloud Drive / Legado"].exists)
+        XCTAssertTrue(choose.waitForExistence(timeout: 5) || app.buttons["更换文件夹"].exists || app.staticTexts["iCloud Drive / 阅读H"].exists)
         XCTAssertFalse(automatic.exists)
         attach(app, name: "Storage location")
         app.navigationBars["存储位置"].buttons.firstMatch.tap()

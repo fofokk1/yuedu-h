@@ -40,7 +40,7 @@ def make_source(ipa: Path, release: dict, repository: str, branch: str) -> dict:
     for key in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "MinimumOSVersion"):
         if not isinstance(info.get(key), str) or not info[key] or "$(" in info[key]:
             raise ValueError(f"IPA has an invalid or unresolved {key}")
-    if info["CFBundleIdentifier"] != "com.epiboly.legado":
+    if info["CFBundleIdentifier"] != "com.yueduh.reader":
         raise ValueError("IPA bundle identifier does not belong to this app")
     if release["tag_name"] != "v" + info["CFBundleShortVersionString"]:
         raise ValueError("Release tag does not match the IPA version")
@@ -61,10 +61,10 @@ def make_source(ipa: Path, release: dict, repository: str, branch: str) -> dict:
         "minOSVersion": info["MinimumOSVersion"],
     }
     return {
-        "name": "小浣熊阅读",
-        "identifier": "com.epiboly.legado.source",
-        "subtitle": "小浣熊阅读官方应用源",
-        "description": "小浣熊阅读的最新正式版，供 AltStore Classic、SideStore 和 LiveContainer 添加。",
+        "name": "阅读H",
+        "identifier": "com.yueduh.reader.source",
+        "subtitle": "阅读H官方应用源",
+        "description": "阅读H的最新正式版，供 AltStore Classic、SideStore 和 LiveContainer 添加。",
         "sourceURL": f"{raw_url}/docs/altstore.json",
         "website": website,
         "iconURL": icon_url,
@@ -74,7 +74,7 @@ def make_source(ipa: Path, release: dict, repository: str, branch: str) -> dict:
             "bundleIdentifier": info["CFBundleIdentifier"],
             "developerName": repository.split("/")[0],
             "subtitle": "搜书快一点，读书舒服一点。",
-            "localizedDescription": "一款优先兼容阅读书源的开源 iOS 阅读器，支持书架、搜索、阅读排版、本地 TXT、语音朗读和 RSS。应用不提供书源或在线书库，书源需自行导入。",
+            "localizedDescription": "一款优先兼容阅读书源的开源 iOS 阅读器，支持书架、搜索、阅读排版、本地 TXT / EPUB、听书与离线语音、漫画和 RSS。应用不提供书源或在线书库，书源需自行导入。",
             "iconURL": icon_url,
             "tintColor": "#315C50",
             "category": "utilities",
@@ -102,7 +102,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ipa", required=True, type=Path)
     parser.add_argument("--release", required=True, type=Path, help="GitHub REST release JSON")
-    parser.add_argument("--repository", default="Aminark/legado-ios")
+    parser.add_argument("--repository", required=True, help="GitHub repository in OWNER/REPO form")
     parser.add_argument("--branch", default="main", help="Branch hosting the source and images")
     parser.add_argument("--output", type=Path, default=Path("docs/altstore.json"))
     args = parser.parse_args()

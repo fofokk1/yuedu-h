@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 enum LocalServerKeychain {
-    private static let service = "com.epiboly.legado.localServer"
+    private static let service = "com.yueduh.reader.localServer"
     private static let account = "bearer-token"
 
     static func loadOrCreateToken() -> String {

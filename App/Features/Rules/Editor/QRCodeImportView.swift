@@ -218,7 +218,7 @@ private struct LegacyQRScanner: UIViewControllerRepresentable {
 
     final class VideoCapture: @unchecked Sendable {
         let session = AVCaptureSession()
-        private let queue = DispatchQueue(label: "com.epiboly.legado.qr-camera")
+        private let queue = DispatchQueue(label: "com.yueduh.reader.qr-camera")
         func start() { queue.async { self.session.startRunning() } }
         func stop() { queue.async { self.session.stopRunning() } }
     }

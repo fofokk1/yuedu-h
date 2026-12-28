@@ -1,0 +1,230 @@
+name: Build unsigned IPA
+run-name: Build ${{ github.ref_type == 'tag' && github.ref_name || '阅读H unsigned IPA' }}
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: xcode-27
+    timeout-minutes: 42
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+      ipa: ${{ steps.meta.outputs.ipa }}
+      artifact: ${{ steps.meta.outputs.artifact }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read and validate app metadata
+        id: meta
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          import pathlib
+          import re
+
+          pbx = pathlib.Path("Legado.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+          versions = sorted(set(re.findall(r"MARKETING_VERSION = ([^;]+);", pbx)))
+          builds = sorted(set(re.findall(r"CURRENT_PROJECT_VERSION = ([^;]+);", pbx)))
+          if len(versions) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+", versions[0]):
+              raise SystemExit(f"Expected one semantic marketing version, got {versions}")
+          if len(builds) != 1 or not builds[0].isdigit():
+              raise SystemExit(f"Expected one numeric build number, got {builds}")
+          version = versions[0]
+          build = builds[0]
+          if os.environ.get("REF_TYPE") == "tag" and os.environ.get("REF_NAME") != f"v{version}":
+              raise SystemExit(f"Tag {os.environ.get('REF_NAME')} must match project version v{version}")
+          print(f"version={version}")
+          print(f"build={build}")
+          print(f"ipa=yuedu-h-v{version}-build{build}-unsigned.ipa")
+          print(f"artifact=yuedu-h-unsigned-ipa-v{version}-build{build}")
+          PY
+
+      - name: Build unsigned iPhoneOS app
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_BUILD: ${{ steps.meta.outputs.build }}
+          IPA_NAME: ${{ steps.meta.outputs.ipa }}
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          d="$RUNNER_TEMP/ios-release"
+          rm -rf "$d"
+          mkdir -p "$d"
+          common=(-project Legado.xcodeproj -scheme Legado -derivedDataPath "$d/Derived" -clonedSourcePackagesDirPath "$d/SourcePackages")
+          xcodebuild -resolvePackageDependencies "${common[@]}" -onlyUsePackageVersionsFromResolvedFile
+          swift='$(inherited) -enable-upcoming-feature ConciseMagicFile'
+          clang='$(inherited)'
+          for mapping in "$d/SourcePackages/checkouts/=Dependencies/" "$GITHUB_WORKSPACE/=Project/" "$RUNNER_TEMP/=Build/" "$HOME/=BuildHost/"; do
+            swift+=" -file-prefix-map $mapping"
+            clang+=" -ffile-prefix-map=$mapping"
+          done
+          xcodebuild "${common[@]}" -configuration Release -destination generic/platform=iOS \
+            -disableAutomaticPackageResolution -quiet -jobs 4 ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEBUG_INFORMATION_FORMAT=dwarf \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=NO SWIFT_SERIALIZE_DEBUGGING_OPTIONS=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            "OTHER_SWIFT_FLAGS=$swift" "OTHER_CFLAGS=$clang" "OTHER_CPLUSPLUSFLAGS=$clang" build
+          git diff --exit-code -- App Sources Legado.xcodeproj
+
+      - name: Verify and package unsigned IPA
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_BUILD: ${{ steps.meta.outputs.build }}
+          IPA_NAME: ${{ steps.meta.outputs.ipa }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ios-release"
+          app=Payload/Legado.app
+          mkdir -p Payload
+          ditto Derived/Build/Products/Release-iphoneos/Legado.app "$app"
+          xcrun strip -S "$app/Legado"
+          xcrun vtool -show-build "$app/Legado"
+          test "$(xcrun lipo -archs "$app/Legado")" = arm64
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          if codesign -dv "$app" 2>/dev/null; then
+            echo "Expected an unsigned app, but codesign found a signature." >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import plistlib
+          import re
+
+          app = pathlib.Path("Payload/Legado.app")
+          info = plistlib.loads((app / "Info.plist").read_bytes())
+          assert info["CFBundleIdentifier"] == "com.yueduh.reader", info.get("CFBundleIdentifier")
+          assert info["CFBundleDisplayName"] == "阅读H", info.get("CFBundleDisplayName")
+          assert info["CFBundleName"] == "阅读H", info.get("CFBundleName")
+          assert info["CFBundleShortVersionString"] == os.environ["APP_VERSION"]
+          assert info["CFBundleVersion"] == os.environ["APP_BUILD"]
+          assert info["MinimumOSVersion"] == "15.0", info.get("MinimumOSVersion")
+          assert "iCloud.com.yueduh.reader" in info.get("NSUbiquitousContainers", {})
+          schemes = {
+              scheme
+              for item in info.get("CFBundleURLTypes", [])
+              for scheme in item.get("CFBundleURLSchemes", [])
+          }
+          assert {"legado", "yuedu"}.issubset(schemes), schemes
+          sdk = info["DTSDKName"].removeprefix("iphoneos")
+          assert tuple(map(int, sdk.split("."))) >= (27, 1), info["DTSDKName"]
+
+          forbidden = re.compile(r"(_CodeSignature|\.mobileprovision|embedded\.provisionprofile|\.p12|\.p8|\.dSYM|\.xctest|\.log|\.xcresult|\.sqlite|\.DS_Store)$")
+          for path in app.rglob("*"):
+              assert not forbidden.search(path.name), path
+              if not path.is_file():
+                  continue
+              raw = path.read_bytes()
+              for prefix in (os.environ["GITHUB_WORKSPACE"], os.environ["RUNNER_TEMP"]):
+                  assert prefix.encode() not in raw, (path, prefix)
+              for match in re.findall(rb'/Users/[^\x00"\'\s]{1,120}', raw):
+                  assert match.startswith((b"/Users/runner/work/sherpa-onnx/", b"/Users/runner/work/onnxruntime-libs/")), (path, match)
+
+          for name in ("Readium", "Legado", "OfflineTTS", "Kanna", "MsEdgeTTS", "SwiftSoup", "ZIPFoundation"):
+              assert (app / f"{name}-LICENSE.txt").is_file(), name
+          PY
+          rm -f "$IPA_NAME"
+          zip -qry "$IPA_NAME" Payload
+          unzip -tq "$IPA_NAME"
+          shasum -a 256 "$IPA_NAME" > SHA256SUMS
+          cat SHA256SUMS
+          {
+            echo "### 阅读H 未签名 IPA"
+            echo
+            echo "- 版本：${APP_VERSION}（构建 ${APP_BUILD}）"
+            echo "- 文件：${IPA_NAME}"
+            echo "- 架构：arm64 / iphoneos"
+            echo "- 签名：未签名，需自行签名"
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: |
+            ${{ runner.temp }}/ios-release/${{ steps.meta.outputs.ipa }}
+            ${{ runner.temp }}/ios-release/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    name: Publish tagged release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      APP_VERSION: ${{ needs.build.outputs.version }}
+      APP_BUILD: ${{ needs.build.outputs.build }}
+      IPA_NAME: ${{ needs.build.outputs.ipa }}
+      TAG: ${{ github.ref_name }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+
+      - name: Publish GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$TAG" = "v$APP_VERSION"
+          expected="$(sha256sum "$IPA_NAME" | awk '{print $1}')"
+          recorded="$(awk '{print $1}' SHA256SUMS)"
+          test "$expected" = "$recorded"
+          test "$(awk '{print $2}' SHA256SUMS | sed 's/^[*]//')" = "$IPA_NAME"
+          cat > release-notes.md <<EOF
+          阅读H ${APP_VERSION}（构建 ${APP_BUILD}），支持 iOS / iPadOS 15.0 及以上。
+
+          - 搜书与看书、Legado 书源导入与管理
+          - 本地 TXT / EPUB 阅读
+          - 听书、离线语音与有声书
+          - 漫画与 RSS
+          - 云端生成未签名 arm64 IPA
+
+          这是未签名 IPA，请使用自己的证书和自签工具安装。免费 Apple ID 签名通常 7 天到期；可在同页下载 SHA256SUMS 校验文件。
+
+          本项目是基于 Aminark/legado-ios 修改的 GPL-3.0 衍生版本，保留上游版权、许可与署名。应用不提供、不内置任何网络书源或在线书库。
+          EOF
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA_NAME" SHA256SUMS --repo "$GH_REPO" --clobber
+            gh release edit "$TAG" --repo "$GH_REPO" --title "阅读H ${TAG}（构建 ${APP_BUILD}）" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" "$IPA_NAME" SHA256SUMS --repo "$GH_REPO" --verify-tag --title "阅读H ${TAG}（构建 ${APP_BUILD}）" --notes-file release-notes.md --latest
+          fi
+          gh workflow run update-altstore-source.yml --repo "$GH_REPO" --ref "$DEFAULT_BRANCH"
+          gh release view "$TAG" --repo "$GH_REPO" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

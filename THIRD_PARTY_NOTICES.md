@@ -1,5 +1,7 @@
 # 第三方许可
 
+阅读H 是基于 [Aminark/legado-ios](https://github.com/Aminark/legado-ios) 修改的 GPL-3.0 衍生版本。上游小浣熊阅读由 Aminark 维护；本仓库保留上游 Git 历史、版权声明与许可，并对品牌、包标识、iCloud 容器和云端构建流程作了独立修改。
+
 小浣熊阅读（项目仓库：<https://github.com/Aminark/legado-ios>）由 Aminark 维护。本项目的新增与修改部分以 GNU GPL v3 提供；第三方材料保留其原版权与适用许可。根目录 [LICENSE](LICENSE) 是完整 GPL v3 文本。
 
 ## 阅读 Legado
