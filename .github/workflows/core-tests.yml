@@ -1,0 +1,39 @@
+name: Core tests
+
+on:
+  push:
+    branches: [feat/p1-compat]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-test:
+    name: Swift package tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Report toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun swift --version
+      - name: Run swift test
+        shell: bash
+        run: |
+          set -o pipefail
+          swift test --disable-sandbox 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-test-log
+          path: ${{ runner.temp }}/swift-test.log
+          retention-days: 7
+          if-no-files-found: ignore
