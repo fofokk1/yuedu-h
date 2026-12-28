@@ -440,6 +440,47 @@ struct BookSourceSwitchServiceTests {
         #expect(report.book.durChapterPos == 88)
         #expect(report.verifiedContent?.content == "验证后的正文")
     }
+
+    @Test func sourceSwitchKeepsAndroidShelfFlagsAndClearsUpdateError() {
+        var current = Book(bookUrl: "old", name: "书", origin: "old")
+        current.legacyTypeFlags = AndroidBookType.text | AndroidBookType.archive | AndroidBookType.updateError
+        let replacement = Book(bookUrl: "new", name: "书", origin: "new")
+        let chapters = [BookChapter(url: "n0", title: "第一章", bookUrl: "new", index: 0)]
+
+        let report = BookSourceProgressMapper().migrate(current: current, replacement: replacement, chapters: chapters, now: 10)
+
+        #expect(report.book.legacyTypeFlags == (AndroidBookType.text | AndroidBookType.archive))
+        #expect(report.book.isArchive)
+        #expect(!report.book.isUpdateError)
+
+        // Native iOS records stay flag-free after switching.
+        var native = Book(bookUrl: "old2", name: "书", origin: "old")
+        native.type = 2
+        let plain = BookSourceProgressMapper().migrate(current: native, replacement: replacement, chapters: chapters, now: 10)
+        #expect(plain.book.legacyTypeFlags == nil)
+    }
+
+    @Test func sourceSwitchFiltersCandidatesByAndroidAudioFlags() async {
+        var current = Book(bookUrl: "old", name: "旅途", origin: "old-source")
+        current.legacyTypeFlags = AndroidBookType.text | AndroidBookType.audio
+        current.type = 0 // Only the imported flags identify this book as audio.
+        var text = BookSource(bookSourceUrl: "https://text.test", bookSourceName: "文字")
+        text.searchUrl = "/search"
+        var audio = BookSource(bookSourceUrl: "https://audio.test", bookSourceName: "有声")
+        audio.searchUrl = "/search"
+        audio.bookSourceType = 1
+        let sources = [text, audio]
+        let books = sources.map {
+            SearchBook(bookURL: $0.id + "/book", origin: $0.id, originName: $0.bookSourceName,
+                       type: $0.bookSourceType, name: current.name)
+        }
+        let outcomes = books.map { SourceSearchOutcome(sourceID: $0.origin, books: [$0], diagnostics: []) }
+        let searcher = StubSwitchSearch(report: .init(books: books, outcomes: outcomes))
+
+        let matches = await BookSourceSwitchService(searcher: searcher).candidates(for: current, sources: sources)
+
+        #expect(matches.map(\.book.origin) == [audio.id])
+    }
 }
 
 private actor LookupCounter {

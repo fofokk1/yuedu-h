@@ -49,6 +49,9 @@ public struct BookUpdateMerger: Sendable {
         apply(\.coverUrl); apply(\.intro); apply(\.customIntro)
         apply(\.charset); apply(\.type); apply(\.group); apply(\.wordCount)
         apply(\.canUpdate); apply(\.order); apply(\.originOrder); apply(\.variable)
+        // `legacyTypeFlags` carries shelf state (local / updateError / notShelf) that a
+        // network detail snapshot never owns. Keep the shelf value even if the
+        // session/detail snapshot predates it.
         apply(\.readConfig); apply(\.syncTime)
         return merged
     }

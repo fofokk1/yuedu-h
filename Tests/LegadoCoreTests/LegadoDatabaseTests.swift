@@ -125,6 +125,34 @@ struct LegadoDatabaseTests {
         #expect(try JSONDecoder().decode(Book.self, from: data) == book)
     }
 
+    @Test func androidTypeMaskDecodesCanonicalTypeAndRoundTripsThroughSQLite() async throws {
+        // Android exports keep every BookType bit in `type`. iOS keeps `type`
+        // canonical and stores the raw mask in `legacyTypeFlags` (text | audio | updateError).
+        let audioPayload = Data(#"{"bookUrl":"audio","name":"有声","type":56}"#.utf8)
+        let decoded = try JSONDecoder().decode(Book.self, from: audioPayload)
+        #expect(decoded.type == 1)
+        #expect(decoded.legacyTypeFlags == 56)
+        #expect(decoded.isAudio)
+        #expect(decoded.isUpdateError)
+        #expect(!decoded.isLocal)
+
+        // text | local
+        let local = try JSONDecoder().decode(Book.self, from: Data(#"{"bookUrl":"local","name":"本地","type":264}"#.utf8))
+        #expect(local.type == 0)
+        #expect(local.isLocal)
+
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try LegadoDatabase(url: directory.appending(path: "legado.sqlite3"))
+        let books = SQLiteBookRepository(database: database)
+        try await books.save([decoded, local])
+        let restored = try await books.load()
+        #expect(restored == [decoded, local])
+        #expect(restored.first?.legacyTypeFlags == 56)
+        #expect(restored.last?.isLocal == true)
+    }
+
     @Test func storesSourcesBooksAndChapterKeys() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)

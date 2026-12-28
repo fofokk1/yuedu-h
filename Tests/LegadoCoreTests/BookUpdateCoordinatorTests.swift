@@ -40,6 +40,31 @@ struct BookUpdateCoordinatorTests {
         #expect(await repository.load(bookURL: "book") == old)
     }
 
+    @Test func preparedSnapshotDoesNotOverwriteAndroidShelfFlags() {
+        let merger = BookUpdateMerger()
+        var original = Book(bookUrl: "book", name: "书", origin: "source")
+        original.legacyTypeFlags = AndroidBookType.text | AndroidBookType.updateError
+        var prepared = original
+        prepared.tocUrl = "new-toc"
+        prepared.legacyTypeFlags = AndroidBookType.text
+
+        let kept = merger.applyingPreparation(original: original, current: original, prepared: prepared)
+        #expect(kept.legacyTypeFlags == original.legacyTypeFlags)
+        #expect(kept.isUpdateError)
+        #expect(kept.tocUrl == "new-toc")
+
+        var cleared = original
+        cleared.setAndroidType(AndroidBookType.updateError, enabled: false)
+        let current = merger.applyingPreparation(original: original, current: cleared, prepared: prepared)
+        #expect(current.legacyTypeFlags == cleared.legacyTypeFlags)
+        #expect(!current.isUpdateError)
+
+        var native = Book(bookUrl: "native", name: "原生", origin: "source")
+        var preparedNative = native
+        preparedNative.legacyTypeFlags = AndroidBookType.text | AndroidBookType.local
+        #expect(merger.applyingPreparation(original: native, current: native, prepared: preparedNative).legacyTypeFlags == nil)
+    }
+
     @Test func preparedRefreshNeverClearsAnExistingOrConcurrentlyEditedCustomCover() {
         let merger = BookUpdateMerger()
         var original = Book(bookUrl: "book", name: "书", origin: "source")

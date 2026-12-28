@@ -137,6 +137,12 @@ public struct BookSourceProgressMapper: Sendable {
         migrated.canUpdate = current.canUpdate
         migrated.readConfig = current.readConfig
         migrated.syncTime = current.syncTime
+        // Keep Android shelf state bits (local / archive / notShelf); the new
+        // edition was just read successfully, so a previous update error clears.
+        migrated.legacyTypeFlags = current.legacyTypeFlags
+        if migrated.legacyTypeFlags != nil {
+            migrated.setAndroidType(AndroidBookType.updateError, enabled: false)
+        }
         migrated.lastCheckCount = 0
         migrated.lastCheckTime = now
         migrated.latestChapterTime = now
@@ -351,7 +357,7 @@ public actor BookSourceSwitchService {
         strictAuthor: Bool = false
     ) -> AsyncStream<SourceSwitchScanSnapshot> {
         // Text offsets and audio milliseconds cannot be transferred between editions.
-        let audio = book.type == 1 || sources.contains { $0.id == book.origin && $0.bookSourceType == 1 }
+        let audio = book.isAudio || sources.contains { $0.id == book.origin && $0.bookSourceType == 1 }
         let eligible = sources.enumerated()
             .filter { ($0.element.bookSourceType == 1) == audio }
             .filter { $0.element.enabled && $0.element.bookSourceUrl != book.origin && $0.element.searchUrl?.isEmpty == false }

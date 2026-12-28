@@ -283,15 +283,12 @@ private struct BookshelfView: View {
     @AppStorage("showBookshelfUnreadCount") private var showUnreadCount = false
 
     private var shelfGroups: [BookGroup] {
-        var groups = library.visibleGroups
-        // An imported shelf may only contain custom groups. Keep the system
-        // "All" destination reachable without writing anything to the group store.
-        if !groups.contains(where: { $0.id == BookGroup.idAll }) {
-            let all = library.groups.first { $0.id == BookGroup.idAll }
-            if all?.show == false, !groups.isEmpty, selectedGroupID != BookGroup.idAll { return groups }
-            groups.insert(all ?? BookGroup(groupId: BookGroup.idAll, groupName: "全部"), at: 0)
-        }
-        return groups
+        // `visibleGroups` already fills in Android's system groups (all / local /
+        // ungrouped / update-failed). Fall back to "全部" only if every group was
+        // hidden so the shelf always has a destination.
+        let visible = library.visibleGroups
+        guard visible.isEmpty else { return visible }
+        return [BookGroup(groupId: BookGroup.idAll, groupName: "全部", order: -10)]
     }
 
     var body: some View {
@@ -678,7 +675,9 @@ private struct BookOrderView: View {
     let groupID: Int64
 
     private var group: BookGroup {
-        var value = library.groups.first { $0.id == groupID } ?? .init(groupId: groupID, groupName: "书籍")
+        var value = library.systemGroups.first { $0.id == groupID }
+            ?? library.groups.first { $0.id == groupID }
+            ?? .init(groupId: groupID, groupName: "书籍")
         value.bookSort = BookshelfSort.custom.rawValue
         return value
     }
@@ -893,14 +892,26 @@ private struct BookGroupManagerView: View {
         library.groups.filter { $0.groupId > 0 }.sorted { $0.order < $1.order }
     }
 
+    private var systemGroups: [BookGroup] {
+        library.systemGroups.filter { $0.groupId != BookGroup.idAll }
+    }
+
     var body: some View {
         ReadingNavigationStack {
             List {
-                Section {
+                Section("系统分组") {
                     HStack {
                         Text("全部")
                         Spacer()
-                        Text("系统分组").font(.caption).foregroundStyle(.secondary)
+                        Text("固定显示").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(systemGroups) { group in
+                        Toggle(isOn: Binding(
+                            get: { group.show },
+                            set: { visible in Task { await library.setGroupVisible(group, visible: visible) } }
+                        )) {
+                            Text(group.groupName)
+                        }
                     }
                 }
                 Section("自定义分组") {
@@ -929,11 +940,11 @@ private struct BookGroupManagerView: View {
                     .onMove { offsets, destination in
                         Task { await library.moveGroups(from: offsets, to: destination) }
                     }
-                }
-            }
-            .overlay {
-                if customGroups.isEmpty {
-                    ReadingUnavailableView("没有自定义分组", systemImage: "rectangle.3.group", description: Text("点右上角加号新建分组。"))
+                    if customGroups.isEmpty {
+                        Text("还没有自定义分组。点右上角加号新建，系统分组始终可在这里开关。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .navigationTitle("书架分组")

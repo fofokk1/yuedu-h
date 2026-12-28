@@ -748,9 +748,42 @@ struct BookLibraryRegressionTests {
         await model.load()
         await model.checkForUpdates(sources: [source])
         #expect(model.books == [book])
+        #expect(!model.books[0].isUpdateError)
         #expect(model.updateMessage?.contains("1 本因") == true)
         #expect(model.updateMessage?.contains("发现 0 个新章节") == true)
         #expect(model.errorMessage != nil)
+    }
+
+    @Test func refreshMarksUnavailableSourcesAndClearsErrorOnlyAfterSuccess() async {
+        var disabledSource = BookSource(bookSourceUrl: "https://disabled.test", bookSourceName: "已禁用")
+        disabledSource.enabled = false
+        var missing = fixture().0
+        missing.bookUrl = "https://missing.test/book"
+        missing.origin = "https://missing.test"
+        var disabled = fixture().0
+        disabled.bookUrl = "https://disabled.test/book"
+        disabled.origin = disabledSource.id
+        var recovered = fixture().0
+        recovered.bookUrl += "/recovered"
+        recovered.legacyTypeFlags = AndroidBookType.text | AndroidBookType.updateError
+        let repository = InMemoryBookRepository(books: [missing, disabled, recovered])
+        let loader = RecordingShelfChapterLoader(model: recovered)
+        let model = BookLibraryModel(repository: repository,
+                                     updateCoordinator: .init(repository: InMemoryBookChapterRepository(), loader: loader),
+                                     chapterRepository: InMemoryBookChapterRepository())
+        await model.load()
+
+        await model.checkForUpdates(sources: [source, disabledSource])
+
+        let stored = Dictionary(uniqueKeysWithValues: model.books.map { ($0.bookUrl, $0) })
+        #expect(stored[missing.bookUrl]?.isUpdateError == true)
+        #expect(stored[disabled.bookUrl]?.isUpdateError == true)
+        #expect(stored[recovered.bookUrl]?.isUpdateError == false)
+        #expect(stored[recovered.bookUrl]?.legacyTypeFlags == AndroidBookType.text)
+        #expect(await loader.requestedURLs == [recovered.bookUrl])
+        #expect(model.updateMessage?.contains("2 本因") == true)
+        #expect(model.updateMessage?.contains("发现 1 个新章节") == true)
+        #expect(await repository.load() == model.books)
     }
 
     @Test func cancelledShelfRefreshDoesNotStartRemainingBooks() async {
@@ -772,6 +805,7 @@ struct BookLibraryRegressionTests {
         #expect(model.books == [book, other])
         #expect(model.updateMessage?.hasPrefix("更新已取消") == true)
         #expect(!model.isCheckingUpdates)
+        #expect(model.books.allSatisfy { !$0.isUpdateError })
         #expect(await loader.requests == 1)
     }
 
@@ -1004,6 +1038,148 @@ struct BookLibraryRegressionTests {
                                      groupRepository: InMemoryBookGroupRepository(groups: [current]))
         await model.load()
         #expect(model.books(in: .init(groupId: BookGroup.idNetNone, groupName: "未分组")) == [book])
+    }
+
+    @Test func androidFlagsDriveSystemGroupsAndExcludeNotShelfBooks() async {
+        var local = Book(bookUrl: "local-bit", name: "本地", origin: source.id)
+        local.legacyTypeFlags = AndroidBookType.text | AndroidBookType.local
+        local.group = 4
+        var audio = Book(bookUrl: "audio", name: "有声", origin: source.id)
+        audio.legacyTypeFlags = AndroidBookType.text | AndroidBookType.audio
+        var video = Book(bookUrl: "video", name: "视频", origin: source.id)
+        video.legacyTypeFlags = AndroidBookType.text | AndroidBookType.video
+        video.group = 4
+        var image = Book(bookUrl: "image", name: "漫画", origin: source.id)
+        image.legacyTypeFlags = AndroidBookType.text | AndroidBookType.image
+        var error = Book(bookUrl: "error", name: "更新失败", origin: source.id)
+        error.legacyTypeFlags = AndroidBookType.text | AndroidBookType.updateError
+        var temporary = Book(bookUrl: "temporary", name: "临时阅读", origin: source.id)
+        temporary.legacyTypeFlags = AndroidBookType.text | AndroidBookType.notShelf
+        temporary.group = 4
+        let group = BookGroup(groupId: 4, groupName: "收藏")
+        let model = BookLibraryModel(repository: InMemoryBookRepository(books: [local, audio, video, image, error, temporary]),
+                                     groupRepository: InMemoryBookGroupRepository(groups: [group]))
+        await model.load()
+
+        func ids(_ groupId: Int64) -> Set<String> {
+            Set(model.books(in: .init(groupId: groupId, groupName: "")).map(\.id))
+        }
+        #expect(ids(BookGroup.idAll) == ["local-bit", "audio", "video", "image", "error"])
+        #expect(ids(BookGroup.idLocal) == ["local-bit"])
+        #expect(ids(BookGroup.idAudio) == ["audio"])
+        #expect(ids(BookGroup.idVideo) == ["video"])
+        #expect(ids(BookGroup.idImage) == ["image"])
+        #expect(ids(BookGroup.idError) == ["error"])
+        #expect(ids(4) == ["local-bit", "video"])
+        #expect(ids(BookGroup.idUngrouped) == ["audio", "image", "error"])
+        #expect(ids(-99).isEmpty)
+    }
+
+    @Test func localFlagParticipatesInSmartFiltersCoverRestoreAndUpdateScheduling() async {
+        let all = BookGroup(groupId: BookGroup.idAll, groupName: "全部")
+        var local = Book(bookUrl: "https://source.test/local-bit", name: "本地标记", origin: source.id)
+        local.legacyTypeFlags = AndroidBookType.text | AndroidBookType.local
+        local.lastCheckCount = 4
+        var network = fixture().0
+        network.bookUrl += "/network"
+        network.lastCheckCount = 1
+        let repository = InMemoryBookRepository(books: [local, network])
+        let loader = RecordingShelfChapterLoader()
+        let model = BookLibraryModel(repository: repository,
+                                     updateCoordinator: .init(repository: InMemoryBookChapterRepository(), loader: loader),
+                                     chapterRepository: InMemoryBookChapterRepository())
+        await model.load()
+
+        #expect(model.books(in: all, smartFilter: .local).map(\.id) == [local.id])
+        #expect(model.books(in: all, smartFilter: .updated).map(\.id) == [network.id])
+        await model.restoreLocalCover(for: local, dataURL: "data:image/png;base64,AA==")
+        #expect(model.books.first(where: { $0.id == local.id })?.coverUrl == "data:image/png;base64,AA==")
+        await model.checkForUpdates(sources: [source])
+        #expect(await loader.requestedURLs == [network.bookUrl])
+        #expect(await repository.load() == model.books)
+    }
+
+    @Test func visibleGroupsSynthesizesAndroidSystemGroupsAndKeepsStoredPreferences() async {
+        let all = BookGroup(groupId: BookGroup.idAll, groupName: "全部", order: 0)
+        let local = BookGroup(groupId: BookGroup.idLocal, groupName: "本地", order: 0,
+                              enableRefresh: false, show: false, bookSort: BookshelfSort.author.rawValue)
+        let audio = BookGroup(groupId: BookGroup.idAudio, groupName: "音频", order: -3)
+        let video = BookGroup(groupId: BookGroup.idVideo, groupName: "视频", order: -6)
+        let image = BookGroup(groupId: BookGroup.idImage, groupName: "图片", order: -7)
+        let localNone = BookGroup(groupId: BookGroup.idLocalNone, groupName: "本地未分组", order: -5)
+        let custom = BookGroup(groupId: 4, groupName: "收藏", order: 1)
+        let repository = InMemoryBookGroupRepository(groups: [all, local, audio, video, image, localNone, custom])
+        let model = BookLibraryModel(repository: InMemoryBookRepository(), groupRepository: repository)
+        await model.load()
+
+        // Retired Android/iOS primary-type groups disappear; missing Android
+        // system groups are synthesized without writing defaults to storage.
+        #expect(model.visibleGroups.map(\.groupId) == [BookGroup.idAll, BookGroup.idUngrouped, BookGroup.idError, 4])
+        #expect(model.visibleGroups.first?.order == -10)
+        #expect(model.systemGroups.map(\.groupId) == [BookGroup.idAll, BookGroup.idLocal, BookGroup.idUngrouped, BookGroup.idError])
+        #expect(model.groups.count == 7)
+        let storedLocal = model.systemGroups.first { $0.groupId == BookGroup.idLocal }
+        #expect(storedLocal?.show == false)
+        #expect(storedLocal?.bookSort == BookshelfSort.author.rawValue)
+        #expect(storedLocal?.enableRefresh == false)
+
+        // Hiding a synthesized group upserts it so the choice survives a reload.
+        await model.setGroupVisible(BookGroup(groupId: BookGroup.idUngrouped, groupName: "未分组"), visible: false)
+        #expect(model.visibleGroups.map(\.groupId) == [BookGroup.idAll, BookGroup.idError, 4])
+        let hidden = await repository.load()
+        #expect(hidden.first { $0.groupId == BookGroup.idUngrouped }?.show == false)
+        #expect(hidden.first { $0.groupId == BookGroup.idAll }?.order == 0)
+        #expect(hidden.first { $0.groupId == BookGroup.idLocal }?.show == false)
+
+        // Re-enabling a stored system group keeps its saved preferences.
+        await model.setGroupVisible(BookGroup(groupId: BookGroup.idLocal, groupName: "本地"), visible: true)
+        #expect(model.visibleGroups.map(\.groupId) == [BookGroup.idAll, BookGroup.idLocal, BookGroup.idError, 4])
+        #expect(model.visibleGroups.first { $0.groupId == BookGroup.idLocal }?.order == -9)
+        #expect(await repository.load().first { $0.groupId == BookGroup.idLocal }?.bookSort == BookshelfSort.author.rawValue)
+
+        let reloaded = BookLibraryModel(repository: InMemoryBookRepository(), groupRepository: repository)
+        await reloaded.load()
+        #expect(reloaded.visibleGroups.map(\.groupId) == [BookGroup.idAll, BookGroup.idLocal, BookGroup.idError, 4])
+        #expect(!reloaded.visibleGroups.contains { $0.groupId == BookGroup.idUngrouped })
+    }
+
+    @Test func ungroupedGroupExcludesLocalBooksEvenWithoutCustomGroups() async {
+        var local = Book(bookUrl: "local-bit", name: "本地", origin: source.id)
+        local.legacyTypeFlags = AndroidBookType.text | AndroidBookType.local
+        var network = fixture().0
+        network.bookUrl += "/network"
+        let model = BookLibraryModel(
+            repository: InMemoryBookRepository(books: [local, network]),
+            groupRepository: InMemoryBookGroupRepository(groups: [BookGroup(groupId: 4, groupName: "收藏")])
+        )
+        await model.load()
+
+        #expect(model.books(in: .init(groupId: BookGroup.idUngrouped, groupName: "未分组")).map(\.id) == [network.id])
+        #expect(model.books(in: .init(groupId: BookGroup.idLocal, groupName: "本地")).map(\.id) == [local.id])
+        #expect(model.books(in: .init(groupId: BookGroup.idLocalNone, groupName: "本地未分组")).map(\.id) == [local.id])
+    }
+
+    @Test func detailSnapshotsKeepExistingAndroidShelfFlags() async {
+        var stored = fixture().0
+        stored.legacyTypeFlags = AndroidBookType.text | AndroidBookType.updateError
+        let repository = InMemoryBookRepository(books: [stored])
+        let model = BookLibraryModel(repository: repository)
+        await model.load()
+
+        var snapshot = stored
+        snapshot.legacyTypeFlags = nil
+        snapshot.name = "更新后的书名"
+        await model.addOrUpdate(snapshot)
+        #expect(model.books.first?.name == "更新后的书名")
+        #expect(model.books.first?.legacyTypeFlags == (AndroidBookType.text | AndroidBookType.updateError))
+
+        var replacement = snapshot
+        replacement.bookUrl = "https://source.test/replaced"
+        replacement.legacyTypeFlags = nil
+        await model.replace(oldBookURL: stored.bookUrl, with: replacement)
+        #expect(model.books.first?.legacyTypeFlags == (AndroidBookType.text | AndroidBookType.updateError))
+        #expect(model.books.first?.isUpdateError == true)
+        #expect(await repository.load() == model.books)
     }
 
     @Test func directoryRefreshPreservesConcurrentReadingAndGroupChanges() async throws {
@@ -1252,7 +1428,12 @@ private actor UpdateContentRecorder: ChapterContentLoading {
 
 private actor RecordingShelfChapterLoader: ChapterListLoading {
     private(set) var requestedURLs: [String] = []
+    private let accepted: Book?
+    init(model: Book? = nil) { accepted = model }
     func loadChapters(book: Book, source: BookSource, maxPages: Int) async -> ChapterListReport {
+        if let accepted, accepted.bookUrl != book.bookUrl {
+            return .init(chapters: [], diagnostics: [.init(severity: .error, code: "test.rejected", message: "不应更新该书", rule: book.bookUrl)])
+        }
         requestedURLs.append(book.bookUrl)
         return .init(chapters: (0..<3).map { BookChapter(url: "\(book.bookUrl)/\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) })
     }

@@ -36,6 +36,11 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
     public var variable: String?
     public var readConfig: BookReadConfig?
     public var syncTime: Int64
+    /// Android Legado stores `Book.type` as a bit flag set (`BookType.kt`).
+    /// iOS keeps the canonical simplified source type in `type` and stores the
+    /// raw Android bit mask here so imported books retain local / audio /
+    /// video / image / update-error / not-on-shelf semantics.
+    public var legacyTypeFlags: Int?
     /// Detail page body kept for reuse while the book moves from search/detail
     /// into TOC parsing. Legado keeps the same value on `Book.infoHtml` as a
     /// transient (`@Ignore`) cache, so these three fields are deliberately
@@ -92,6 +97,7 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
             && lhs.variable == rhs.variable
             && lhs.readConfig == rhs.readConfig
             && lhs.syncTime == rhs.syncTime
+            && lhs.legacyTypeFlags == rhs.legacyTypeFlags
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -129,6 +135,7 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
         hasher.combine(variable)
         hasher.combine(readConfig)
         hasher.combine(syncTime)
+        hasher.combine(legacyTypeFlags)
     }
 
     public var displayCoverURL: String? {
@@ -176,6 +183,7 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
         variable = nil
         readConfig = nil
         syncTime = 0
+        legacyTypeFlags = nil
         infoHtml = nil
         tocHtml = nil
         tocHtmlBaseURL = nil
@@ -186,7 +194,7 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
         case intro, customIntro, remark, charset, type, group, latestChapterTitle, latestChapterTime, lastCheckTime
         case lastCheckCount, totalChapterNum, durChapterTitle, durChapterIndex, durVolumeIndex
         case chapterInVolumeIndex, durChapterPos, durChapterTime, wordCount, canUpdate, order, originOrder
-        case variable, readConfig, syncTime
+        case variable, readConfig, syncTime, legacyTypeFlags
     }
 
     public init(from decoder: Decoder) throws {
@@ -205,7 +213,21 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
         customIntro = try value.decodeIfPresent(String.self, forKey: .customIntro)
         remark = try value.decodeIfPresent(String.self, forKey: .remark)
         charset = try value.decodeIfPresent(String.self, forKey: .charset)
-        type = try value.decodeIfPresent(Int.self, forKey: .type) ?? 0
+        let rawType = try value.decodeIfPresent(Int.self, forKey: .type) ?? 0
+        let storedFlags = try value.decodeIfPresent(Int.self, forKey: .legacyTypeFlags)
+        if let storedFlags {
+            legacyTypeFlags = storedFlags
+            type = rawType >= AndroidBookType.text ? Book.canonicalType(fromAndroidFlags: rawType) : rawType
+        } else if rawType >= AndroidBookType.text {
+            // Android exports store `BookType` bits here (8 = text, 32 = audio,
+            // 64 = image, 128 = web file, 256 = local, ...). Keep the mask and
+            // downgrade `type` to the canonical iOS source type.
+            legacyTypeFlags = rawType
+            type = Book.canonicalType(fromAndroidFlags: rawType)
+        } else {
+            legacyTypeFlags = nil
+            type = rawType
+        }
         group = try value.decodeIfPresent(Int64.self, forKey: .group) ?? 0
         latestChapterTitle = try value.decodeIfPresent(String.self, forKey: .latestChapterTitle)
         latestChapterTime = try value.decodeIfPresent(Int64.self, forKey: .latestChapterTime) ?? 0
@@ -229,6 +251,84 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
         infoHtml = nil
         tocHtml = nil
         tocHtmlBaseURL = nil
+    }
+}
+
+/// Android Legado's `BookType` bit flags (`constant/BookType.kt`).
+/// iOS `Book.type` only stores the canonical source type (0 text, 1 audio,
+/// 2 image, 3 web file, 4 video); the remaining state bits live in
+/// `Book.legacyTypeFlags` so imported Android books keep their shelf group
+/// membership (local / audio / video / image / update failure) and the
+/// temporary "not on shelf" marker.
+public enum AndroidBookType {
+    public static let video = 4
+    public static let text = 8
+    public static let updateError = 16
+    public static let audio = 32
+    public static let image = 64
+    public static let webFile = 128
+    public static let local = 256
+    public static let archive = 512
+    public static let notShelf = 1024
+}
+
+extension Book {
+    /// Maps an Android bit mask to the canonical iOS `Book.type` values.
+    /// Android `BookSourceExtensions.getBookType()` produces file → text|webFile,
+    /// image → 64, audio → 32, video → 4 and text by default.
+    public static func canonicalType(fromAndroidFlags flags: Int) -> Int {
+        if flags & AndroidBookType.video != 0 { return 4 }
+        if flags & AndroidBookType.image != 0 { return 2 }
+        if flags & AndroidBookType.audio != 0 { return 1 }
+        if flags & AndroidBookType.webFile != 0 { return 3 }
+        return 0
+    }
+
+    public var isAudio: Bool { type == 1 || hasAndroidType(AndroidBookType.audio) }
+    public var isImage: Bool { type == 2 || hasAndroidType(AndroidBookType.image) }
+    public var isVideo: Bool { type == 4 || hasAndroidType(AndroidBookType.video) }
+    public var isWebFile: Bool { type == 3 || hasAndroidType(AndroidBookType.webFile) }
+
+    public var isUpdateError: Bool { hasAndroidType(AndroidBookType.updateError) }
+    public var isArchive: Bool { hasAndroidType(AndroidBookType.archive) }
+    public var isNotShelf: Bool { hasAndroidType(AndroidBookType.notShelf) }
+
+    /// Mirrors Android `Book.isLocal`: when Android type flags are present,
+    /// the local bit is authoritative; otherwise old iOS records fall back to
+    /// the local origins (`local`, `loc_book`, `webDav::`).
+    public var isLocal: Bool {
+        if let legacyTypeFlags {
+            return legacyTypeFlags & AndroidBookType.local != 0
+        }
+        return origin == "local" || origin == "loc_book" || origin.hasPrefix("webDav::")
+    }
+
+    private func hasAndroidType(_ flag: Int) -> Bool {
+        guard let legacyTypeFlags else { return false }
+        return legacyTypeFlags & flag != 0
+    }
+
+    private var canonicalAndroidTypeFlags: Int {
+        switch type {
+        case 1: AndroidBookType.audio
+        case 2: AndroidBookType.image
+        case 3: AndroidBookType.webFile
+        case 4: AndroidBookType.video
+        default: AndroidBookType.text
+        }
+    }
+
+    public mutating func setAndroidType(_ flag: Int, enabled: Bool) {
+        // Seed a valid Android mask for old iOS records so adding updateError
+        // does not discard their canonical type or their local-origin bit.
+        var current = legacyTypeFlags ?? canonicalAndroidTypeFlags
+        if legacyTypeFlags == nil,
+           origin == "local" || origin == "loc_book" || origin.hasPrefix("webDav::") {
+            current |= AndroidBookType.local
+        }
+        let updated = enabled ? (current | flag) : (current & ~flag)
+        let normalized: Int? = updated == 0 ? nil : updated
+        if normalized != legacyTypeFlags { legacyTypeFlags = normalized }
     }
 }
 
@@ -290,8 +390,11 @@ public struct BookGroup: Codable, Hashable, Identifiable, Sendable {
     public static let idLocal: Int64 = -2
     public static let idAudio: Int64 = -3
     public static let idNetNone: Int64 = -4
+    /// Android `BookGroup.IdUngrouped` shares the `-4` slot with iOS `idNetNone`.
+    public static let idUngrouped: Int64 = -4
     public static let idLocalNone: Int64 = -5
     public static let idVideo: Int64 = -6
+    public static let idImage: Int64 = -7
     public static let idError: Int64 = -11
 
     public var groupId: Int64

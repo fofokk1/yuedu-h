@@ -100,8 +100,8 @@ enum BookshelfSmartFilter: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .all: true
         case .reading, .unread, .finished: book.readingStatus == self
-        case .updated: book.origin != "local" && book.lastCheckCount > 0
-        case .local: book.origin == "local"
+        case .updated: !book.isLocal && book.lastCheckCount > 0
+        case .local: book.isLocal
         case .remarked: book.displayRemark != nil
         }
     }
@@ -136,6 +136,7 @@ private struct ShelfUpdateQueue {
     private var tickets: [String] = []
     private var cursor = 0
     private(set) var unavailable = 0
+    private(set) var unavailableBooks: [Book] = []
 
     init(books: [Book], sources: [String: BookSource]) {
         pending = Dictionary(grouping: books, by: \.origin).mapValues { $0[...] }
@@ -145,6 +146,9 @@ private struct ShelfUpdateQueue {
             let count = pending[book.origin]?.count ?? 0
             guard let source = sources[book.origin], source.enabled else {
                 unavailable += count
+                if let pendingBooks = pending[book.origin] {
+                    unavailableBooks.append(contentsOf: pendingBooks)
+                }
                 continue
             }
             // The HTTP layer still enforces the actual time window on every page.
@@ -306,16 +310,16 @@ final class BookLibraryModel: ObservableObject {
                 groups = loadedGroups
                 persistedGroups = loadedGroups
                 if groups.isEmpty {
-                    await persistGroups([.init(groupId: BookGroup.idAll, groupName: "全部", order: 0)])
+                    await persistGroups([.init(groupId: BookGroup.idAll, groupName: "全部", order: -10)])
                 }
             }
-            for book in books where book.origin == "local" && book.coverUrl?.isEmpty != false {
+            for book in books where book.isLocal && book.coverUrl?.isEmpty != false {
                 guard !Task.isCancelled,
                       let url = LocalBookService.resolveLocalFileURL(
                           for: book.bookUrl,
                           supportDirectory: localDirectory.deletingLastPathComponent()
                       ),
-                      url.isFileURL, ["epub", "cbz", "zip"].contains(url.pathExtension.lowercased()) else { continue }
+                      url.isFileURL, ["epub", "cbz", "zip", "pdf"].contains(url.pathExtension.lowercased()) else { continue }
                 if let cover = try? await Task.detached(priority: .utility, operation: { [localService] in
                     try localService.loadCover(at: url)
                 }).value {
@@ -428,11 +432,13 @@ final class BookLibraryModel: ObservableObject {
         if let existing = books.first(where: { $0.bookUrl == book.bookUrl }) {
             // The detail snapshot may predate the latest edit, including a deliberate clear.
             book.remark = existing.remark
+            // Android type flags are shelf state; a search/detail snapshot has none.
+            if book.legacyTypeFlags == nil { book.legacyTypeFlags = existing.legacyTypeFlags }
             if existing.durChapterTime > book.durChapterTime {
                 applyProgress(BookProgress(book: existing), to: &book)
             }
             if existing.origin == book.origin, let config = existing.readConfig,
-               existing.type == 1 || config.playMode != 0 || config.playSpeed != 1 || config.openCredits != 0 || config.closeCredits != 0 {
+               existing.isAudio || config.playMode != 0 || config.playSpeed != 1 || config.openCredits != 0 || config.closeCredits != 0 {
                 if book.readConfig == nil { book.readConfig = BookReadConfig() }
                 book.readConfig?.applyAudioSettings(from: config)
             }
@@ -484,6 +490,7 @@ final class BookLibraryModel: ObservableObject {
         guard let index = updated.firstIndex(where: { $0.bookUrl == oldBookURL }) else { return false }
         var replacement = book
         replacement.remark = updated[index].remark
+        if replacement.legacyTypeFlags == nil { replacement.legacyTypeFlags = updated[index].legacyTypeFlags }
         updated[index] = replacement
         let succeeded = await persist(updated)
         if succeeded, isCheckingUpdates { discardedUpdateURLs.formUnion([oldBookURL, book.bookUrl]) }
@@ -626,7 +633,7 @@ final class BookLibraryModel: ObservableObject {
     func restoreLocalCover(for book: Book, dataURL: String) async {
         await waitForSourceSwitch()
         guard let index = books.firstIndex(where: { $0.bookUrl == book.bookUrl }),
-              books[index].origin == "local", books[index].coverUrl?.isEmpty != false else { return }
+              books[index].isLocal, books[index].coverUrl?.isEmpty != false else { return }
         var updated = books
         updated[index].coverUrl = dataURL
         await persist(updated, progressBook: updated[index])
@@ -661,7 +668,7 @@ final class BookLibraryModel: ObservableObject {
         let onlyCaughtUp = group?.onlyUpdateRead ?? onlyRead
         let candidates = group.map { books(in: $0) } ?? books
         let requested = candidates.filter {
-            $0.canUpdate && $0.origin != "local"
+            $0.canUpdate && !$0.isLocal && !$0.isNotShelf
                 && (!onlyCaughtUp || $0.durChapterIndex >= max($0.totalChapterNum, 1) - 1)
         }
         let origins = Set(requested.map(\.origin))
@@ -688,6 +695,9 @@ final class BookLibraryModel: ObservableObject {
         var progress = ShelfUpdateProgress(total: requested.count, checked: queue.unavailable, failed: queue.unavailable)
         guard !Task.isCancelled else { return }
         shelfUpdate = progress
+        if !queue.unavailableBooks.isEmpty {
+            await markUpdateError(for: queue.unavailableBooks)
+        }
         let coordinator = updateCoordinator
         await withTaskGroup(of: (Book, BookUpdateReport).self) { tasks in
             var active = 0
@@ -718,6 +728,7 @@ final class BookLibraryModel: ObservableObject {
                 if let source = sources[book.origin],
                    updateIsCurrent(book, source: source, sourceLibrary: sourceLibrary) {
                     if !report.refreshed {
+                        await markUpdateError(for: [book])
                         progress.failed += 1
                     } else if await commitPreparedUpdate(requestedBook: book, report: report, cacheUsing: source, stillCurrent: {
                         self.updateIsCurrent(book, source: source, sourceLibrary: sourceLibrary)
@@ -726,6 +737,7 @@ final class BookLibraryModel: ObservableObject {
                     } else if Task.isCancelled {
                         break
                     } else if updateIsCurrent(book, source: source, sourceLibrary: sourceLibrary) {
+                        await markUpdateError(for: [book])
                         progress.failed += 1
                     } else {
                         progress.skipped += 1
@@ -738,6 +750,24 @@ final class BookLibraryModel: ObservableObject {
                 shelfUpdate = progress
             }
         }
+    }
+
+    /// Persist the Android `BookType.updateError` bit without replacing any
+    /// concurrent edits. A stale request must not mark a changed book edition.
+    private func markUpdateError(for requestedBooks: [Book]) async {
+        await waitForSourceSwitch()
+        guard !Task.isCancelled else { return }
+        var updated = books
+        var changed = false
+        for requested in requestedBooks {
+            guard let index = updated.firstIndex(where: {
+                $0.bookUrl == requested.bookUrl && $0.origin == requested.origin
+                    && $0.lastCheckTime == requested.lastCheckTime
+            }), !updated[index].isUpdateError else { continue }
+            updated[index].setAndroidType(AndroidBookType.updateError, enabled: true)
+            changed = true
+        }
+        if changed { await persist(updated) }
     }
 
     private func updateIsCurrent(_ requested: Book, source: BookSource, sourceLibrary: SourceLibraryModel?) -> Bool {
@@ -776,6 +806,11 @@ final class BookLibraryModel: ObservableObject {
             var updated = books
             updated[index] = merger.merge(book: prepared, oldChapters: oldChapters, newChapters: report.chapters,
                                            now: report.book.lastCheckTime).book
+            // Android clears updateError only as part of a successful directory
+            // commit; a failed shelf save rolls the memory snapshot back.
+            if updated[index].isUpdateError {
+                updated[index].setAndroidType(AndroidBookType.updateError, enabled: false)
+            }
             let replacement = updated[index]
             let succeeded = await persist(updated) { saved in
                 if requestedBook.bookUrl != replacement.bookUrl {
@@ -812,21 +847,74 @@ final class BookLibraryModel: ObservableObject {
         if await persist(updated) { await cleanupRemovedBooks(removed) }
     }
 
+    /// Android `AppDatabase.onOpen` guarantees these secondary groups exist.
+    /// iOS computes them instead of writing defaults to the store, so an
+    /// imported shelf with only custom groups still exposes every destination.
+    private static let defaultSystemGroups: [BookGroup] = [
+        BookGroup(groupId: BookGroup.idAll, groupName: "全部", order: -10),
+        BookGroup(groupId: BookGroup.idLocal, groupName: "本地", order: -9, enableRefresh: false),
+        BookGroup(groupId: BookGroup.idUngrouped, groupName: "未分组", order: -5),
+        BookGroup(groupId: BookGroup.idError, groupName: "更新失败", order: -1)
+    ]
+
+    /// Android `onOpen` deletes the old primary-type groups and the retired
+    /// `idLocalNone` group; audio/image/video are source types, not shelf groups.
+    private static let retiredSystemGroupIDs: Set<Int64> = [
+        BookGroup.idAudio, BookGroup.idVideo, BookGroup.idImage, BookGroup.idLocalNone
+    ]
+
+    /// All system groups (including synthesized defaults) for group management.
+    var systemGroups: [BookGroup] {
+        Self.defaultSystemGroups.map { fallback in
+            groups.first { $0.groupId == fallback.groupId } ?? fallback
+        }
+    }
+
     var visibleGroups: [BookGroup] {
-        groups.filter(\.show).sorted {
+        var merged = groups.filter { !Self.retiredSystemGroupIDs.contains($0.groupId) }
+        for fallback in Self.defaultSystemGroups {
+            if let index = merged.firstIndex(where: { $0.groupId == fallback.groupId }) {
+                // Keep the stored show / refresh / sort preferences, but restore
+                // Android's system order (older iOS rows stored `全部` at 0).
+                merged[index].order = fallback.order
+            } else {
+                merged.append(fallback)
+            }
+        }
+        return merged.filter(\.show).sorted {
             $0.order == $1.order ? $0.groupId < $1.groupId : $0.order < $1.order
         }
     }
 
     private func members(of group: BookGroup) -> [Book] {
+        // Android `BookDao.flowByGroup` filters `isNotShelf` after every system
+        // or custom query. Keep the same rule for all shelf views and counts.
+        let shelfBooks = books.filter { !$0.isNotShelf }
         let customMask = groups.filter { $0.groupId > 0 }.reduce(Int64(0)) { $0 | $1.groupId }
         switch group.groupId {
-        case BookGroup.idAll: return books
-        case BookGroup.idLocal: return books.filter { $0.origin == "local" }
-        case BookGroup.idNetNone: return books.filter { $0.origin != "local" && $0.group & customMask == 0 }
-        case BookGroup.idLocalNone: return books.filter { $0.origin == "local" && $0.group & customMask == 0 }
+        case BookGroup.idAll:
+            return shelfBooks
+        case BookGroup.idLocal:
+            return shelfBooks.filter(\.isLocal)
+        case BookGroup.idAudio:
+            return shelfBooks.filter(\.isAudio)
+        // `idNetNone` and `idUngrouped` are both -4. Android style1's secondary
+        // group filter hides local books here (they have their own `idLocal`
+        // group) and ignores membership bits of deleted groups.
+        case BookGroup.idUngrouped:
+            return shelfBooks.filter { !$0.isLocal && $0.group & customMask == 0 }
+        case BookGroup.idLocalNone:
+            return shelfBooks.filter { $0.isLocal && $0.group & customMask == 0 }
+        case BookGroup.idVideo:
+            return shelfBooks.filter(\.isVideo)
+        case BookGroup.idImage:
+            return shelfBooks.filter(\.isImage)
+        case BookGroup.idError:
+            return shelfBooks.filter(\.isUpdateError)
         default:
-            return group.groupId > 0 ? books.filter { ($0.group & group.groupId) != 0 } : books
+            return group.groupId > 0
+                ? shelfBooks.filter { ($0.group & group.groupId) != 0 }
+                : []
         }
     }
 
@@ -877,9 +965,24 @@ final class BookLibraryModel: ObservableObject {
     }
 
     private func updateGroup(_ group: BookGroup, change: (inout BookGroup) -> Void) async {
-        guard let index = groups.firstIndex(where: { $0.id == group.id }) else { return }
         var updated = groups
-        change(&updated[index])
+        if let index = updated.firstIndex(where: { $0.id == group.id }) {
+            change(&updated[index])
+            await persistGroups(updated)
+            return
+        }
+        let fallback = Self.defaultSystemGroups.first { $0.groupId == group.groupId }
+        guard let fallback else {
+            guard group.groupId > 0 else { return }
+            var created = group
+            change(&created)
+            updated.append(created)
+            await persistGroups(updated)
+            return
+        }
+        var created = fallback
+        change(&created)
+        updated.append(created)
         await persistGroups(updated)
     }
 
@@ -919,10 +1022,7 @@ final class BookLibraryModel: ObservableObject {
     }
 
     func setGroupVisible(_ group: BookGroup, visible: Bool) async {
-        guard let index = groups.firstIndex(where: { $0.id == group.id }) else { return }
-        var updated = groups
-        updated[index].show = visible
-        await persistGroups(updated)
+        await updateGroup(group) { $0.show = visible }
     }
 
     func moveGroups(from offsets: IndexSet, to destination: Int) async {
