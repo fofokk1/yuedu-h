@@ -62,12 +62,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if git diff --quiet -- docs/altstore.json; then
-            echo 'Source already matches the latest stable release.'
-            exit 0
-          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add docs/altstore.json
+          if git diff --cached --quiet -- docs/altstore.json; then
+            echo 'Source already matches the latest stable release.'
+            exit 0
+          fi
           git commit -m 'chore: update AltStore source for latest release'
           git push origin "HEAD:$SOURCE_BRANCH"
