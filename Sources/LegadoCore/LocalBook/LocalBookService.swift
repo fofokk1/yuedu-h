@@ -2,7 +2,7 @@ import CoreFoundation
 import CryptoKit
 import Foundation
 
-public enum LocalBookError: Error, LocalizedError, Sendable {
+public enum LocalBookError: Error, LocalizedError, Sendable, Equatable {
     case unsupportedFormat
     case oversized
     case unreadableEncoding
