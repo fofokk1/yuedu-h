@@ -1,0 +1,64 @@
+{
+  "name": "阅读H",
+  "identifier": "com.yueduh.reader.source",
+  "subtitle": "阅读H官方应用源",
+  "description": "阅读H的最新正式版，供 AltStore Classic、SideStore 和 LiveContainer 添加。",
+  "sourceURL": "https://raw.githubusercontent.com/fofokk1/yuedu-h/main/docs/altstore.json",
+  "website": "https://github.com/fofokk1/yuedu-h",
+  "iconURL": "https://raw.githubusercontent.com/fofokk1/yuedu-h/main/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+  "tintColor": "#315C50",
+  "apps": [
+    {
+      "name": "阅读H",
+      "bundleIdentifier": "com.yueduh.reader",
+      "developerName": "fofokk1",
+      "subtitle": "搜书快一点，读书舒服一点。",
+      "localizedDescription": "一款优先兼容阅读书源的开源 iOS 阅读器，支持书架、搜索、阅读排版、本地 TXT / EPUB、听书与离线语音、漫画和 RSS。应用不提供书源或在线书库，书源需自行导入。",
+      "iconURL": "https://raw.githubusercontent.com/fofokk1/yuedu-h/main/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "tintColor": "#315C50",
+      "category": "utilities",
+      "screenshots": [
+        {
+          "imageURL": "https://raw.githubusercontent.com/fofokk1/yuedu-h/main/docs/images/bookshelf.png",
+          "width": 1206,
+          "height": 2622
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/fofokk1/yuedu-h/main/docs/images/search.png",
+          "width": 1206,
+          "height": 2622
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/fofokk1/yuedu-h/main/docs/images/reader.png",
+          "width": 1206,
+          "height": 2622
+        }
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-12-28T08:39:25Z",
+          "localizedDescription": "阅读H 0.1.0（构建 1），支持 iOS / iPadOS 15.0 及以上。\n\n- 搜书与看书、Legado 书源导入与管理\n- 本地 TXT / EPUB 阅读\n- 听书、离线语音与有声书\n- 漫画与 RSS\n- 云端生成未签名 arm64 IPA\n\n这是未签名 IPA，请使用自己的证书和自签工具安装。免费 Apple ID 签名通常 7 天到期；可在同页下载 SHA256SUMS 校验文件。\n\n本项目是基于 Aminark/legado-ios 修改的 GPL-3.0 衍生版本，保留上游版权、许可与署名。应用不提供、不内置任何网络书源或在线书库。\n",
+          "downloadURL": "https://github.com/fofokk1/yuedu-h/releases/download/v0.1.0/yuedu-h-v0.1.0-build1-unsigned.ipa",
+          "size": 30180686,
+          "minOSVersion": "15.0"
+        }
+      ],
+      "version": "0.1.0",
+      "versionDate": "2026-12-28T08:39:25Z",
+      "versionDescription": "阅读H 0.1.0（构建 1），支持 iOS / iPadOS 15.0 及以上。\n\n- 搜书与看书、Legado 书源导入与管理\n- 本地 TXT / EPUB 阅读\n- 听书、离线语音与有声书\n- 漫画与 RSS\n- 云端生成未签名 arm64 IPA\n\n这是未签名 IPA，请使用自己的证书和自签工具安装。免费 Apple ID 签名通常 7 天到期；可在同页下载 SHA256SUMS 校验文件。\n\n本项目是基于 Aminark/legado-ios 修改的 GPL-3.0 衍生版本，保留上游版权、许可与署名。应用不提供、不内置任何网络书源或在线书库。\n",
+      "downloadURL": "https://github.com/fofokk1/yuedu-h/releases/download/v0.1.0/yuedu-h-v0.1.0-build1-unsigned.ipa",
+      "size": 30180686,
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "用于扫描书源和净化规则的导入二维码。",
+          "NSLocalNetworkUsageDescription": "用于在局域网内启动 MCP 与 Web 服务，方便电脑浏览器传书、调试书源或接入外部 AI 助手。",
+          "NSPhotoLibraryAddUsageDescription": "用于保存阅读页面中的图片到照片图库。"
+        }
+      }
+    }
+  ],
+  "news": []
+}
