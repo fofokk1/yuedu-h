@@ -117,6 +117,7 @@ public struct ChapterContentReport: Sendable {
     public var content: String
     public var supplementalContent: String?
     public var lyric: String?
+    public var danmaku: String?
     public var diagnostics: [RuleDiagnostic]
     public var pagesVisited: Int
 
@@ -125,6 +126,7 @@ public struct ChapterContentReport: Sendable {
         content: String = "",
         supplementalContent: String? = nil,
         lyric: String? = nil,
+        danmaku: String? = nil,
         diagnostics: [RuleDiagnostic] = [],
         pagesVisited: Int = 0
     ) {
@@ -132,6 +134,7 @@ public struct ChapterContentReport: Sendable {
         self.content = content
         self.supplementalContent = supplementalContent
         self.lyric = lyric
+        self.danmaku = danmaku
         self.diagnostics = diagnostics
         self.pagesVisited = pagesVisited
     }
@@ -732,6 +735,20 @@ public struct NetworkBookService: Sendable {
         }
         // Keep this field for media metadata, not a second copy of text.
         if source.bookSourceType == 0 { supplemental = nil }
+        // Legado `BookContent.getContent` 副文: non-text subContent belongs to
+        // the media pipeline. A value starting with `http` names the lyric or
+        // danmaku resource and is fetched first; a failed fetch is logged and
+        // keeps whatever lyric the chapter already had.
+        var lyric: String?
+        var danmaku: String?
+        if source.bookSourceType == 1 || source.bookSourceType == 4, let rawSubContent = supplemental {
+            let resolved = await resolveMediaSubContent(
+                rawSubContent, source: source, book: book, chapter: chapter,
+                variables: execution.variables, diagnostics: &diagnostics
+            )
+            if source.bookSourceType == 1 { lyric = resolved } else { danmaku = resolved }
+            supplemental = nil
+        }
         var content = contents.joined(separator: "\n")
         if let replacement = nonempty(rules.replaceRegex) {
             let replaced = await engine.evaluate(
@@ -758,10 +775,48 @@ public struct NetworkBookService: Sendable {
             title: title,
             content: content,
             supplementalContent: supplemental,
-            lyric: isAudio ? nonempty(execution.variables["lyric"]) ?? chapter.audioLyric : nil,
+            lyric: isAudio ? lyric ?? nonempty(execution.variables["lyric"]) ?? chapter.audioLyric : nil,
+            danmaku: danmaku,
             diagnostics: diagnostics,
             pagesVisited: visited.count
         )
+    }
+
+    /// Legado stores audio `subContent` as chapter lyrics and video `subContent`
+    /// as danmaku. The trimmed rule result is used as-is unless it starts with
+    /// `http` (case-insensitive), in which case the response body replaces it.
+    /// The fetch goes through the plain chapter resource pipeline: Android's
+    /// secondary `AnalyzeUrl` does not apply the content rule's web JS or
+    /// source regex, and a failed fetch is only a warning on the primary load.
+    private func resolveMediaSubContent(
+        _ rawValue: String,
+        source: BookSource,
+        book: Book,
+        chapter: BookChapter,
+        variables: [String: String],
+        diagnostics: inout [RuleDiagnostic]
+    ) async -> String? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("http") else { return nonempty(trimmed) }
+        do {
+            let response = try await request(
+                trimmed,
+                source: source,
+                stage: .content,
+                baseURL: URL(string: chapter.baseUrl),
+                context: .init(variables: variables, source: source, book: book, chapter: chapter)
+            )
+            return nonempty(response.decodedText)
+        } catch is CancellationError {
+            diagnostics.append(.init(severity: .warning, code: "content.sub_content",
+                                     message: "副文地址加载已取消", rule: trimmed))
+            return nil
+        } catch {
+            let reason = (error as? RuleEngineError)?.diagnostic.message ?? error.localizedDescription
+            diagnostics.append(.init(severity: .warning, code: "content.sub_content",
+                                     message: "副文地址加载失败：\(reason)", rule: trimmed))
+            return nil
+        }
     }
 
     /// Read the comment list supplied by the active chapter's book source.

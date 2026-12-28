@@ -11,6 +11,27 @@ private struct AudioChapterTransport: HTTPTransport {
     }
 }
 
+/// Routes chapter and sub-content requests to different bodies and remembers
+/// the request order so tests can prove the secondary URL was never skipped.
+private actor SubContentTransport: HTTPTransport {
+    private let pages: [String: String]
+    private let failures: Set<String>
+    private(set) var requested: [String] = []
+
+    init(pages: [String: String], failures: Set<String> = []) {
+        self.pages = pages
+        self.failures = failures
+    }
+
+    func data(for request: URLRequest) async throws -> HTTPResponse {
+        let url = try #require(request.url)
+        requested.append(url.absoluteString)
+        if failures.contains(url.absoluteString) { throw URLError(.timedOut) }
+        guard let body = pages[url.absoluteString] else { throw URLError(.unsupportedURL) }
+        return .init(data: Data(body.utf8), statusCode: 200, headers: [:], finalURL: url)
+    }
+}
+
 struct AudioBookTests {
     private let book = Book(bookUrl: "https://audio.test/book", name: "有声书", origin: "https://audio.test")
     private var source: BookSource {
@@ -248,7 +269,7 @@ struct AudioBookTests {
         #expect(streams.map(\.url.absoluteString) == ["https://audio.test/a.mp3", "https://audio.test/b.mp3"])
     }
 
-    @Test func contentRulePreservesInlineOptionsLyricsAndSupplementAcrossCacheReads() async throws {
+    @Test func contentRulePreservesInlineOptionsAndUsesInlineSubContentAsLyricAcrossCacheReads() async throws {
         let url = #"https://cdn.test/stream?x=1&y=2,{"headers":{"Referer":"https://audio.test/book"}}"#
         let text = "[00:01.00]第一句\n[00:02.00]第二句"
         let response = try JSONEncoder().encode(["stream": url, "sub": text])
@@ -267,14 +288,121 @@ struct AudioBookTests {
         #expect(!loaded.loadedFromCache)
         #expect(loaded.report.diagnostics.isEmpty)
         #expect(loaded.report.content == url)
-        #expect(loaded.report.lyric == "[00:02.00]章节歌词")
-        #expect(loaded.report.supplementalContent == text)
+        // Legado stores non-URL audio subContent verbatim as the chapter lyric,
+        // taking precedence over a lyric that came from chapter variables.
+        #expect(loaded.report.lyric == text)
+        #expect(loaded.report.supplementalContent == nil)
+        #expect(loaded.report.danmaku == nil)
 
         let cached = await coordinator.load(book: book, chapter: episode, source: audio)
         #expect(cached.loadedFromCache)
         #expect(cached.report.content == url)
-        #expect(cached.report.lyric == loaded.report.lyric)
-        #expect(cached.report.supplementalContent == text)
+        #expect(cached.report.lyric == text)
+        #expect(cached.report.supplementalContent == nil)
+    }
+
+    @Test func audioSubContentURLIsDownloadedAsLyricsAndCached() async throws {
+        let pageURL = "https://audio.test/episode/2"
+        let streamURL = "https://cdn.test/episode/2.mp3"
+        let lyricURL = "https://cdn.test/episode/2.lrc?sig=1"
+        let lyric = "[00:00.00]片头\n[00:04.50]第一句"
+        let body = #"{"stream":"https://cdn.test/episode/2.mp3","sub":"https://cdn.test/episode/2.lrc?sig=1"}"#
+        var audio = source
+        var rules = ContentRule()
+        rules.content = "$.stream"
+        rules.subContent = "$.sub"
+        audio.ruleContent = rules
+        var episode = chapter
+        episode.url = pageURL
+        let transport = SubContentTransport(pages: [pageURL: body, lyricURL: lyric])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = ChapterContentCoordinator(loader: NetworkBookService(transport: transport),
+                                                    cache: ChapterContentCache(directory: root))
+
+        let loaded = await coordinator.load(book: book, chapter: episode, source: audio)
+        #expect(!loaded.loadedFromCache)
+        #expect(loaded.report.diagnostics.isEmpty)
+        #expect(loaded.report.content == streamURL)
+        #expect(loaded.report.lyric == lyric)
+        #expect(loaded.report.supplementalContent == nil)
+        #expect(loaded.report.danmaku == nil)
+        #expect(await transport.requested == [pageURL, lyricURL])
+
+        let cached = await coordinator.load(book: book, chapter: episode, source: audio)
+        #expect(cached.loadedFromCache)
+        #expect(cached.report.content == streamURL)
+        #expect(cached.report.lyric == lyric)
+        #expect(cached.report.supplementalContent == nil)
+        #expect(await transport.requested == [pageURL, lyricURL])
+    }
+
+    @Test func audioSubContentURLFailureKeepsChapterLyricAndReportsWarning() async throws {
+        let pageURL = "https://audio.test/episode/3"
+        let lyricURL = "https://cdn.test/episode/3.lrc"
+        let body = #"{"stream":"https://cdn.test/episode/3.mp3","sub":"https://cdn.test/episode/3.lrc"}"#
+        var audio = source
+        var rules = ContentRule()
+        rules.content = "$.stream"
+        rules.subContent = "$.sub"
+        audio.ruleContent = rules
+        var episode = chapter
+        episode.url = pageURL
+        episode.variable = #"{"lyric":"[00:00.00]旧歌词"}"#
+        let transport = SubContentTransport(pages: [pageURL: body], failures: [lyricURL])
+        let report = await NetworkBookService(transport: transport).loadContent(book: book, chapter: episode, source: audio)
+
+        #expect(report.content == "https://cdn.test/episode/3.mp3")
+        #expect(report.lyric == "[00:00.00]旧歌词")
+        #expect(report.supplementalContent == nil)
+        #expect(report.diagnostics.count == 1)
+        #expect(report.diagnostics.first?.severity == .warning)
+        #expect(report.diagnostics.first?.code == "content.sub_content")
+        #expect(report.diagnostics.first?.rule == lyricURL)
+    }
+
+    @Test func videoSubContentURLIsDownloadedAsDanmakuAndCached() async throws {
+        let pageURL = "https://video.test/episode/1"
+        let streamURL = "https://cdn.test/video/1.m3u8"
+        let danmakuURL = "https://cdn.test/video/1.xml"
+        let danmaku = #"<i><d p="1.25,1,25,16777215">前排</d><d p="4,1,25,16777215">来了</d></i>"#
+        let body = #"{"video":"https://cdn.test/video/1.m3u8","sub":"https://cdn.test/video/1.xml"}"#
+        var video = BookSource(bookSourceUrl: "https://video.test", bookSourceName: "视频源")
+        video.bookSourceType = 4
+        var rules = ContentRule()
+        rules.content = "$.video"
+        rules.subContent = "$.sub"
+        video.ruleContent = rules
+        let videoBook = Book(bookUrl: "https://video.test/book", name: "视频书", origin: "https://video.test")
+        let episode = BookChapter(url: pageURL, title: "第一集", bookUrl: videoBook.bookUrl, index: 0)
+        let transport = SubContentTransport(pages: [pageURL: body, danmakuURL: danmaku])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = ChapterContentCoordinator(loader: NetworkBookService(transport: transport),
+                                                    cache: ChapterContentCache(directory: root))
+
+        let loaded = await coordinator.load(book: videoBook, chapter: episode, source: video)
+        #expect(!loaded.loadedFromCache)
+        #expect(loaded.report.diagnostics.isEmpty)
+        #expect(loaded.report.content == streamURL)
+        #expect(loaded.report.lyric == nil)
+        #expect(loaded.report.danmaku == danmaku)
+        #expect(loaded.report.supplementalContent == nil)
+        #expect(await transport.requested == [pageURL, danmakuURL])
+
+        let cached = await coordinator.load(book: videoBook, chapter: episode, source: video)
+        #expect(cached.loadedFromCache)
+        #expect(cached.report.content == streamURL)
+        #expect(cached.report.lyric == nil)
+        #expect(cached.report.danmaku == danmaku)
+    }
+
+    @Test func cachedContentFromOlderReleasesDecodesWithoutDanmaku() throws {
+        let legacy = #"{"bookURL":"b","chapterURL":"c","content":"正文","savedAt":1}"#
+        let decoded = try JSONDecoder().decode(CachedChapterContent.self, from: Data(legacy.utf8))
+        #expect(decoded.content == "正文")
+        #expect(decoded.lyric == nil)
+        #expect(decoded.danmaku == nil)
     }
 
     @Test func audioMarkupAndLyricsProducedByRuleAreExtracted() async {

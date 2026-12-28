@@ -1224,7 +1224,8 @@ final class ReaderViewModel: ObservableObject {
         resetChapterLookup()
         if let restored {
             let report = ChapterContentReport(title: restored.title, content: restored.content,
-                                              supplementalContent: restored.supplementalContent, lyric: restored.lyric)
+                                              supplementalContent: restored.supplementalContent, lyric: restored.lyric,
+                                              danmaku: restored.danmaku)
             let processed = await Self.process(report, book: book, chapter: chapter, rules: usesReplaceRules ? rules : [],
                                                mode: chineseConverterMode, editedByAI: false)
             guard generation == chapterLoadGeneration, currentChapter?.id == chapter.id else { return }

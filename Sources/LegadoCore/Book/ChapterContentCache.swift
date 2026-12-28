@@ -8,6 +8,7 @@ public struct CachedChapterContent: Codable, Equatable, Sendable {
     public var content: String
     public var supplementalContent: String?
     public var lyric: String?
+    public var danmaku: String?
     public var savedAt: Int64
     public var sourceID: String?
     var configuration: String?
@@ -29,6 +30,7 @@ public struct CachedChapterContent: Codable, Equatable, Sendable {
         content: String,
         supplementalContent: String? = nil,
         lyric: String? = nil,
+        danmaku: String? = nil,
         savedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1_000),
         sourceID: String? = nil
     ) {
@@ -38,6 +40,7 @@ public struct CachedChapterContent: Codable, Equatable, Sendable {
         self.content = content
         self.supplementalContent = supplementalContent
         self.lyric = lyric
+        self.danmaku = danmaku
         self.savedAt = savedAt
         self.sourceID = sourceID
         offlineAccount = sourceID.map(OfflineTextCopy.account)
@@ -647,7 +650,8 @@ public actor ChapterContentCoordinator {
             title: cached.title,
             content: content,
             supplementalContent: source.bookSourceType == 0 ? nil : cached.supplementalContent,
-            lyric: cached.lyric
+            lyric: cached.lyric,
+            danmaku: cached.danmaku
         ), loadedFromCache: true, stamp: stamp)
         result.cacheEntry = cached
         return result
@@ -704,7 +708,7 @@ public actor ChapterContentCoordinator {
               !report.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return result }
         var entry = CachedChapterContent(bookURL: book.bookUrl, chapterURL: chapter.url, title: report.title,
                                          content: report.content, supplementalContent: report.supplementalContent,
-                                         lyric: report.lyric, sourceID: source.id)
+                                         lyric: report.lyric, danmaku: report.danmaku, sourceID: source.id)
         entry.configuration = configuration
         result.stamp = try? await cache.storeAndStamp(entry, ifCurrent: original)
         if result.stamp != nil { result.cacheEntry = entry }
@@ -734,6 +738,7 @@ public actor ChapterContentCoordinator {
             content: content,
             supplementalContent: existing?.supplementalContent,
             lyric: existing?.lyric,
+            danmaku: existing?.danmaku,
             sourceID: book.origin
         )
         entry.configuration = existing?.configuration
