@@ -289,6 +289,14 @@ extension Book {
     public var isVideo: Bool { type == 4 || hasAndroidType(AndroidBookType.video) }
     public var isWebFile: Bool { type == 3 || hasAndroidType(AndroidBookType.webFile) }
 
+    /// Mirrors Android `Book.isOnLineTxt`: a text book bound to a network
+    /// source (not a local copy, archive member or local import).
+    public var isOnLineTxt: Bool {
+        if isLocal { return false }
+        if let legacyTypeFlags { return legacyTypeFlags & AndroidBookType.text != 0 }
+        return type == 0
+    }
+
     public var isUpdateError: Bool { hasAndroidType(AndroidBookType.updateError) }
     public var isArchive: Bool { hasAndroidType(AndroidBookType.archive) }
     public var isNotShelf: Bool { hasAndroidType(AndroidBookType.notShelf) }

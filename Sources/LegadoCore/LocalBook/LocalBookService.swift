@@ -11,7 +11,7 @@ public enum LocalBookError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .unsupportedFormat: "当前支持 TXT、EPUB 和 CBZ / ZIP 漫画包"
+        case .unsupportedFormat: "当前支持 TXT、EPUB、PDF 和 CBZ / ZIP 漫画包"
         case .oversized: "本地书超过当前配置允许的大小"
         case .unreadableEncoding: "无法识别 TXT 编码"
         case .missingFile: "本地书文件已丢失"
@@ -138,8 +138,10 @@ public struct LocalBookService: Sendable {
         return configured
     }
 
-    public static let supportedExtensions: Set<String> = ["txt", "epub", "cbz", "zip"]
+    public static let supportedExtensions: Set<String> = ["txt", "epub", "pdf", "cbz", "zip"]
     public static let comicArchiveExtensions: Set<String> = ["cbz", "zip"]
+    /// Flowing-text formats that can be re-exported as a new offline edition.
+    public static let editionSourceExtensions: Set<String> = ["txt", "epub"]
 
     public static func supports(_ url: URL) -> Bool {
         url.isFileURL && supportedExtensions.contains(url.pathExtension.lowercased())
@@ -147,6 +149,14 @@ public struct LocalBookService: Sendable {
 
     public static func isComicArchive(_ url: URL) -> Bool {
         url.isFileURL && comicArchiveExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    public static func isPDF(_ url: URL) -> Bool {
+        url.isFileURL && url.pathExtension.lowercased() == "pdf"
+    }
+
+    public static func isEditionSource(_ url: URL) -> Bool {
+        url.isFileURL && editionSourceExtensions.contains(url.pathExtension.lowercased())
     }
 
     /// Resolves a persisted local book URL against the current sandbox container.
@@ -197,6 +207,10 @@ public struct LocalBookService: Sendable {
             try validateFile(url)
             return try EPUBBook(url: url).coverThumbnail()
         }
+        if Self.isPDF(url) {
+            try validateFile(url)
+            return try PDFBook(url: url).coverThumbnail()
+        }
         if Self.comicArchiveExtensions.contains(ext) {
             try validateFile(url)
             return try ComicArchiveBook(url: url).coverThumbnail()
@@ -210,6 +224,10 @@ public struct LocalBookService: Sendable {
         if ext == "epub" {
             try validateFile(url)
             return try EPUBBook(url: url).report(url: url, originalName: url.lastPathComponent)
+        }
+        if Self.isPDF(url) {
+            try validateFile(url)
+            return try PDFBook(url: url).report(url: url, originalName: url.lastPathComponent)
         }
         if Self.comicArchiveExtensions.contains(ext) {
             try validateFile(url)
@@ -228,6 +246,9 @@ public struct LocalBookService: Sendable {
         do {
             if ext == "epub" {
                 return try EPUBBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
+            }
+            if Self.isPDF(destination) {
+                return try PDFBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
             }
             if Self.comicArchiveExtensions.contains(ext) {
                 return try ComicArchiveBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
@@ -329,6 +350,10 @@ public struct LocalBookService: Sendable {
             if ext == "epub" {
                 try validateFile(url)
                 return try .init(chapters: EPUBBook(url: url).chapters(book: book))
+            }
+            if Self.isPDF(url) {
+                try validateFile(url)
+                return try .init(chapters: PDFBook(url: url).chapters(book: book))
             }
             if Self.comicArchiveExtensions.contains(ext) {
                 try validateFile(url)
@@ -461,6 +486,10 @@ public struct LocalBookService: Sendable {
             if ext == "epub" {
                 try validateFile(url)
                 return try EPUBBook(url: url).content(chapter: chapter)
+            }
+            if Self.isPDF(url) {
+                try validateFile(url)
+                return try PDFBook(url: url).content(book: book, chapter: chapter)
             }
             if Self.comicArchiveExtensions.contains(ext) {
                 try validateFile(url)

@@ -4,8 +4,13 @@ import SwiftUI
 
 private struct ReaderMediaEntry {
     let body: String
+    /// Chapter `title` rule image, shown between the heading and the body.
+    let titleImageURL: String?
     let inline: ChapterInlineMedia
     var images: [String: UIImage] = [:]
+    /// Requests already attempted, so an undecodable or unreachable image is
+    /// not retried on every window update.
+    var attempted: Set<String> = []
 }
 
 @MainActor
@@ -34,18 +39,27 @@ final class ReaderMediaLibrary: ObservableObject {
         for chapter in visible where directory.indices.contains(chapter.id) {
             let record = directory[chapter.id]
             let base = URL(string: record.baseUrl.isEmpty ? record.url : record.baseUrl)
-            if chapters[chapter.id]?.body != chapter.content {
-                chapters[chapter.id] = .init(body: chapter.content, inline: ChapterInlineMedia(chapter.content, baseURL: base))
+            let titleImageURL = Self.titleImageRequest(chapter.titleImageURL)
+            let stored = chapters[chapter.id]
+            if stored == nil || stored?.body != chapter.content || stored?.titleImageURL != titleImageURL {
+                chapters[chapter.id] = ReaderMediaEntry(
+                    body: chapter.content,
+                    titleImageURL: titleImageURL,
+                    inline: ChapterInlineMedia(chapter.content, baseURL: base),
+                    images: stored?.images ?? [:],
+                    attempted: stored?.attempted ?? []
+                )
                 revision &+= 1
             }
             guard var entry = chapters[chapter.id] else { continue }
             var uniqueRequests: [String] = []
             var seenRequests = Set<String>()
-            for item in entry.inline.items where entry.images[item.request] == nil {
-                if seenRequests.insert(item.request).inserted {
-                    uniqueRequests.append(item.request)
-                }
+            func enqueue(_ request: String) {
+                guard entry.images[request] == nil, !entry.attempted.contains(request) else { return }
+                if seenRequests.insert(request).inserted { uniqueRequests.append(request) }
             }
+            for item in entry.inline.items { enqueue(item.request) }
+            if let titleImageURL { enqueue(titleImageURL) }
             guard !uniqueRequests.isEmpty else { continue }
             let fetched = await Self.fetchBatch(
                 requests: uniqueRequests,
@@ -55,21 +69,37 @@ final class ReaderMediaLibrary: ObservableObject {
                 chapter: record
             )
             guard !Task.isCancelled else { return }
+            var resolved: [String: UIImage] = [:]
             for (request, bitmap) in fetched.bitmaps {
-                entry.images[request] = bitmap
+                resolved[request] = bitmap
             }
             for (request, data) in fetched.vectors {
                 guard !Task.isCancelled else { return }
                 if let image = try? await ReaderVectorPreview().image(data) {
-                    entry.images[request] = image
+                    resolved[request] = image
                 }
             }
             guard !Task.isCancelled else { return }
-            if chapters[chapter.id]?.images.count != entry.images.count {
-                chapters[chapter.id] = entry
-                revision &+= 1
+            // The window can move, or a chapter can be replaced, while requests
+            // are in flight. Merge only into the same entry that asked for them.
+            guard let latest = chapters[chapter.id], latest.body == entry.body,
+                  latest.titleImageURL == entry.titleImageURL else { continue }
+            entry = latest
+            for (request, image) in resolved {
+                entry.images[request] = image
             }
+            entry.attempted.formUnion(uniqueRequests)
+            guard entry.images.count != latest.images.count || entry.attempted != latest.attempted else { continue }
+            chapters[chapter.id] = entry
+            revision &+= 1
         }
+    }
+
+    /// Title images are optional: whitespace-only values are treated as absent.
+    private static func titleImageRequest(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     private nonisolated static func fetchBatch(
@@ -158,6 +188,31 @@ struct ReaderMediaPresentation {
             }
             result.replaceCharacters(in: item.range, with: token)
         }
+        return result
+    }
+
+    /// Renders a chapter `title` rule image beneath the heading. Title images
+    /// are decoration: a pending, missing or undecodable bitmap yields an empty
+    /// string, so the heading and body still lay out without a placeholder.
+    func titleImage(_ url: String?, chapter: Int, width: CGFloat,
+                    attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let key = url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !key.isEmpty, let bitmap = chapters[chapter]?.images[key],
+              bitmap.size.width > 0, bitmap.size.height > 0 else { return NSAttributedString() }
+        let available = max(width, 1)
+        let heightLimit = min(available, 320)
+        let scale = min(available / bitmap.size.width, heightLimit / bitmap.size.height)
+        let attachment = NSTextAttachment()
+        attachment.image = bitmap
+        attachment.bounds = CGRect(x: 0, y: 0, width: bitmap.size.width * scale, height: bitmap.size.height * scale)
+        var imageAttributes = attributes
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.paragraphSpacing = 8
+        imageAttributes[.paragraphStyle] = paragraph
+        let result = NSMutableAttributedString(attachment: attachment)
+        result.addAttributes(imageAttributes, range: NSRange(location: 0, length: result.length))
+        result.append(NSAttributedString(string: "\n", attributes: imageAttributes))
         return result
     }
 

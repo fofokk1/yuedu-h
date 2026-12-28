@@ -5,6 +5,8 @@ public struct CachedChapterContent: Codable, Equatable, Sendable {
     public var bookURL: String
     public var chapterURL: String
     public var title: String?
+    /// Android `BookChapter.imgUrl`: a chapter title image from the content `title` rule.
+    public var titleImageURL: String?
     public var content: String
     public var supplementalContent: String?
     public var lyric: String?
@@ -27,6 +29,7 @@ public struct CachedChapterContent: Codable, Equatable, Sendable {
         bookURL: String,
         chapterURL: String,
         title: String? = nil,
+        titleImageURL: String? = nil,
         content: String,
         supplementalContent: String? = nil,
         lyric: String? = nil,
@@ -37,6 +40,7 @@ public struct CachedChapterContent: Codable, Equatable, Sendable {
         self.bookURL = bookURL
         self.chapterURL = chapterURL
         self.title = title
+        self.titleImageURL = titleImageURL
         self.content = content
         self.supplementalContent = supplementalContent
         self.lyric = lyric
@@ -56,7 +60,7 @@ public struct OfflineTextCopy: Sendable {
     private let source: BookSource?
 
     public init?(book: Book, source: BookSource?) {
-        guard book.type == 0, !book.origin.isEmpty, book.origin != "local",
+        guard book.isOnLineTxt, !book.origin.isEmpty, book.origin != "local",
               source == nil || (source?.id == book.origin && source?.bookSourceType == 0) else { return nil }
         self.bookID = book.id
         self.origin = book.origin
@@ -337,9 +341,10 @@ public actor ChapterContentCache {
     /// resolving a download and adding its page to the permanent edition.
     @discardableResult
     func retainForOffline(_ page: CachedChapterContent, in files: OfflineEditionFiles) throws -> CachedChapterContent {
-        if let current = try searchContent(bookURL: page.bookURL, chapterURL: page.chapterURL),
+        if var current = try searchContent(bookURL: page.bookURL, chapterURL: page.chapterURL),
            current.sourceID == page.sourceID,
            current.editedByReader == true || (current.configuration == page.configuration && current.savedAt >= page.savedAt) {
+            if current.titleImageURL == nil, let incoming = page.titleImageURL { current.titleImageURL = incoming }
             try files.save(current)
             return current
         }
@@ -368,7 +373,8 @@ public actor ChapterContentCache {
             ])
         }
         let body = [entry.content, entry.supplementalContent].compactMap { $0 }.filter { !$0.isEmpty }
-        return .init(title: entry.title ?? chapter.title, content: body.joined(separator: "\n"))
+        return .init(title: entry.title ?? chapter.title, content: body.joined(separator: "\n"),
+                     titleImageURL: entry.titleImageURL)
     }
 
     /// Observing a directory row must not make its chapter more recent for eviction.
@@ -644,14 +650,15 @@ public actor ChapterContentCoordinator {
         guard let (cached, stamp) = try? await cache.stampedContent(bookURL: book.bookUrl, chapterURL: chapter.url,
                                                                  sourceID: source.id, configuration: source.chapterConfiguration) else { return nil }
         // Older releases stored text subContent separately. Keep those downloads readable offline.
-        let textSupplement = source.bookSourceType == 0 ? cached.supplementalContent : nil
+        let textSupplement = book.isOnLineTxt ? cached.supplementalContent : nil
         let content = [cached.content, textSupplement].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         var result = CoordinatedChapterContent(report: .init(
             title: cached.title,
             content: content,
-            supplementalContent: source.bookSourceType == 0 ? nil : cached.supplementalContent,
+            supplementalContent: book.isOnLineTxt ? nil : cached.supplementalContent,
             lyric: cached.lyric,
-            danmaku: cached.danmaku
+            danmaku: cached.danmaku,
+            titleImageURL: cached.titleImageURL
         ), loadedFromCache: true, stamp: stamp)
         result.cacheEntry = cached
         return result
@@ -707,6 +714,7 @@ public actor ChapterContentCoordinator {
         guard !Task.isCancelled, !report.diagnostics.contains(where: { $0.severity == .error }),
               !report.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return result }
         var entry = CachedChapterContent(bookURL: book.bookUrl, chapterURL: chapter.url, title: report.title,
+                                         titleImageURL: report.titleImageURL,
                                          content: report.content, supplementalContent: report.supplementalContent,
                                          lyric: report.lyric, danmaku: report.danmaku, sourceID: source.id)
         entry.configuration = configuration
@@ -735,6 +743,7 @@ public actor ChapterContentCoordinator {
             bookURL: book.bookUrl,
             chapterURL: chapter.url,
             title: title ?? existing?.title,
+            titleImageURL: existing?.titleImageURL,
             content: content,
             supplementalContent: existing?.supplementalContent,
             lyric: existing?.lyric,
@@ -761,7 +770,7 @@ public actor ChapterContentCoordinator {
             return nil
         }
         var result = CoordinatedChapterContent(
-            report: .init(title: cached.title, content: cached.content),
+            report: .init(title: cached.title, content: cached.content, titleImageURL: cached.titleImageURL),
             loadedFromCache: true
         )
         result.cacheEntry = cached

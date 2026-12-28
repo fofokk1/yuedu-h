@@ -5,6 +5,20 @@ public protocol BookChapterRepository: Sendable {
     func load(bookURL: String) async throws -> [BookChapter]
     func save(_ chapters: [BookChapter], bookURL: String) async throws
     func remove(bookURL: String) async throws
+    /// Updates one directory row without replacing the whole chapter list.
+    /// Readers call this when a content `title` rule yields a corrected title
+    /// or a title image; a concurrent directory refresh must not be overwritten.
+    func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) async throws
+}
+
+public extension BookChapterRepository {
+    func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) async throws {
+        var chapters = try await load(bookURL: bookURL)
+        guard let index = chapters.firstIndex(where: { $0.url == chapterURL }) else { return }
+        chapters[index].title = title
+        if let imageURL { chapters[index].imageURL = imageURL }
+        try await save(chapters, bookURL: bookURL)
+    }
 }
 
 public actor FileBookChapterRepository: BookChapterRepository {
@@ -51,6 +65,14 @@ public actor FileBookChapterRepository: BookChapterRepository {
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
 
+    public func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) throws {
+        var chapters = try load(bookURL: bookURL)
+        guard let index = chapters.firstIndex(where: { $0.url == chapterURL }) else { return }
+        chapters[index].title = title
+        if let imageURL { chapters[index].imageURL = imageURL }
+        try save(chapters, bookURL: bookURL)
+    }
+
     private func fileURL(_ bookURL: String) -> URL {
         let name = SHA256.hash(data: Data(bookURL.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appendingPathComponent("\(name).json")
@@ -63,4 +85,10 @@ public actor InMemoryBookChapterRepository: BookChapterRepository {
     public func load(bookURL: String) -> [BookChapter] { values[bookURL] ?? [] }
     public func save(_ chapters: [BookChapter], bookURL: String) { values[bookURL] = chapters }
     public func remove(bookURL: String) { values[bookURL] = nil }
+    public func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) {
+        guard var chapters = values[bookURL], let index = chapters.firstIndex(where: { $0.url == chapterURL }) else { return }
+        chapters[index].title = title
+        if let imageURL { chapters[index].imageURL = imageURL }
+        values[bookURL] = chapters
+    }
 }

@@ -229,8 +229,8 @@ public struct MCPHandler: Sendable {
                     switch kindFilter {
                     case "local": matchesKind = book.origin == "local"
                     case "online": matchesKind = book.origin != "local"
-                    case "comic": matchesKind = book.type == 2
-                    case "audio": matchesKind = book.type == 1
+                    case "comic": matchesKind = book.isImage
+                    case "audio": matchesKind = book.isAudio
                     default: matchesKind = true
                     }
                     return matchesQuery && matchesKind

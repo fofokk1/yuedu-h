@@ -50,7 +50,7 @@ final class BookshelfReadViewModel: ObservableObject {
         let stored = await updateCoordinator.storedChapters(bookURL: book.bookUrl)
         guard !Task.isCancelled else { return }
         savedDirectory = stored
-        if stored.isEmpty, book.type == 0 {
+        if stored.isEmpty, book.isOnLineTxt {
             savedDirectory = (try? await OfflineEditions.shared.savedTextDirectory(for: book)) ?? []
         }
         if offlineOnly {

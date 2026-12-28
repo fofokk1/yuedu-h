@@ -59,11 +59,13 @@ struct LocalBookDetailView: View {
                     if !book.author.isEmpty { Text(book.author).font(.subheadline).foregroundStyle(.secondary) }
                     HStack {
                         let ext = URL(string: book.bookUrl)?.pathExtension.uppercased() ?? "TXT"
-                        let isComic = ["CBZ", "ZIP"].contains(ext) || book.type == 2
-                        StatusPill(
-                            text: isComic ? "本地漫画 \(ext)" : "本地 \(ext)",
-                            systemImage: isComic ? "photo.on.rectangle.angled" : "doc.text.fill"
-                        )
+                        if ext == "PDF" {
+                            StatusPill(text: "本地 PDF", systemImage: "doc.richtext.fill")
+                        } else if ["CBZ", "ZIP"].contains(ext) || book.type == 2 {
+                            StatusPill(text: "本地漫画 \(ext)", systemImage: "photo.on.rectangle.angled")
+                        } else {
+                            StatusPill(text: "本地 \(ext)", systemImage: "doc.text.fill")
+                        }
                         if let charset = book.charset { StatusPill(text: charset, color: ReadingTheme.coral, systemImage: "character") }
                     }
                     Text(book.originName).font(.caption).foregroundStyle(.secondary)

@@ -252,7 +252,7 @@ private struct ReadingLocalBookFileImporterModifier: ViewModifier {
         }) {
             let epub = UTType(filenameExtension: "epub") ?? UTType(importedAs: "org.idpf.epub-container")
             let cbz = UTType(filenameExtension: "cbz") ?? UTType(importedAs: "com.macitbetter.cbz-archive")
-            ReadingImportPicker(contentTypes: [.plainText, epub, cbz, .zip], allowsMultipleSelection: true) { urls in
+            ReadingImportPicker(contentTypes: [.plainText, epub, cbz, .zip, .pdf], allowsMultipleSelection: true) { urls in
                 pickedFiles = urls.map { LocalBookImportFile(url: $0) }
                 isPresented = false
                 deliverFilesWhenReady()

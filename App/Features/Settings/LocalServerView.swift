@@ -554,7 +554,7 @@ struct LocalServerView: View {
             } header: {
                 Text("连接信息")
             } footer: {
-                Text("在电脑浏览器打开「网页工作台」可直接拖拽上传 TXT / EPUB / CBZ / ZIP 漫画包；在支持 Streamable HTTP 的 MCP 客户端中填入上方 JSON 即可直接查询书架、正文与笔记。")
+                Text("在电脑浏览器打开「网页工作台」可直接拖拽上传 TXT / EPUB / PDF / CBZ / ZIP 漫画包；在支持 Streamable HTTP 的 MCP 客户端中填入上方 JSON 即可直接查询书架、正文与笔记。")
             }
 
             Section {

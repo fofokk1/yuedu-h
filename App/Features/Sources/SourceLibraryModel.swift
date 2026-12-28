@@ -1084,6 +1084,7 @@ enum IncomingURLHandler {
             let successTitle: String
             switch ext {
             case "epub": successTitle = "EPUB 已加入书架"
+            case "pdf": successTitle = "PDF 已加入书架"
             case "cbz", "zip": successTitle = "漫画已加入书架"
             default: successTitle = "TXT 已加入书架"
             }

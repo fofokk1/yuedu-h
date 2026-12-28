@@ -237,7 +237,7 @@ public actor OfflineEditions {
               previous.id == updated.id, previous.origin == updated.origin,
               previous.totalChapterNum <= oldChapters.count, updated.canUpdate,
               updated.origin == source.id, updated.origin != "local", source.enabled,
-              updated.type == 0, source.bookSourceType == 0 else { return false }
+              updated.isOnLineTxt, source.bookSourceType == 0 else { return false }
         try open()
         if activated && sources[source.id] != source { return false }
         if let existing = entries[updated.id] {
@@ -301,7 +301,7 @@ public actor OfflineEditions {
     public func savedTextDirectory(for book: Book) throws -> [BookChapter] {
         try open()
         guard let record = entries[book.id], record.catalogue.book.origin == book.origin,
-              record.catalogue.book.type == 0 else { return [] }
+              record.catalogue.book.isOnLineTxt else { return [] }
         // A "next ten" edition has absolute indices. Its independent reader
         // uses a dense local index and realigns the opening by title.
         return record.catalogue.chapters.sorted { $0.index < $1.index }.enumerated().map { offset, row in

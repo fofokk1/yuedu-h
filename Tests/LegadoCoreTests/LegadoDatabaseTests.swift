@@ -614,4 +614,34 @@ struct LegadoDatabaseTests {
         source.startHtml = nil
         #expect(try RSSStartPageResolver().resolve(source) == nil)
     }
+    @Test func singleChapterMetadataUpdateDoesNotRewriteTheDirectory() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try LegadoDatabase(url: directory.appendingPathComponent("legado.sqlite3"))
+        let chapters = (0..<3).map { BookChapter(url: "u\($0)", title: "原\($0)", bookUrl: "book", index: $0) }
+        try await database.replaceChapters(chapters, bookURL: "book")
+        // Prime the in-memory directory cache: an in-place update must invalidate it.
+        #expect(try await database.loadChapters(bookURL: "book").map(\.title) == ["原0", "原1", "原2"])
+
+        try await database.updateChapterMetadata(bookURL: "book", chapterURL: "u1", title: "改1",
+                                                  imageURL: "https://img.test/1.jpg")
+        let updated = try await database.loadChapters(bookURL: "book")
+        #expect(updated.map(\.url) == ["u0", "u1", "u2"])
+        #expect(updated.map(\.index) == [0, 1, 2])
+        #expect(updated.map(\.title) == ["原0", "改1", "原2"])
+        #expect(updated[1].imageURL == "https://img.test/1.jpg")
+        #expect(updated[0].imageURL == nil)
+
+        let repository = SQLiteBookChapterRepository(database: database)
+        try await repository.updateChapterMetadata(bookURL: "book", chapterURL: "u1", title: "再改1", imageURL: nil)
+        try await repository.updateChapterMetadata(bookURL: "book", chapterURL: "nope", title: "不存在", imageURL: nil)
+        let final = try await repository.load(bookURL: "book")
+        #expect(final.map(\.title) == ["原0", "再改1", "原2"])
+        #expect(final[1].imageURL == "https://img.test/1.jpg")
+        #expect(final.count == 3)
+
+        // The update is committed for other connections as well.
+        let other = try LegadoDatabase(url: directory.appendingPathComponent("legado.sqlite3"))
+        #expect(try await other.loadChapters(bookURL: "book").map(\.title) == ["原0", "再改1", "原2"])
+    }
 }

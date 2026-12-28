@@ -87,7 +87,7 @@ struct LocalBackupView: View {
         Form {
             if incomingURL == nil {
                 Section {
-                    Toggle("包含本地 TXT 和 EPUB", isOn: $includeFiles)
+                    Toggle("包含本地 TXT、EPUB 和 PDF", isOn: $includeFiles)
                     Toggle("包含阅读外观和背景图", isOn: $includeAppearance)
                     Button("导出书库备份") { Task { await createBackup() } }
                 } header: { Text("导出") } footer: {

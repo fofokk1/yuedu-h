@@ -423,4 +423,31 @@ struct NetworkBookServiceTests {
             try await JavaScriptRuleEvaluator(maximumScriptLength: 4).formatChapterTitles(script: "title", chapters: chapters)
         }
     }
+    @Test func contentTitleRuleCarriesTrailingImageURLAndKeepsDirectoryImageOtherwise() async {
+        let base = "https://reader.example.test"
+        let transport = BookFlowMockTransport(pages: [
+            base + "/chapter": "<h1>第一章 标题图https://img.test/title.png</h1><article><p>正文内容。</p></article>",
+            base + "/chapter2": "<h1>仅新标题</h1><article><p>正文内容。</p></article>"
+        ])
+        var source = BookSource(bookSourceUrl: base, bookSourceName: "标题图源")
+        var rules = ContentRule()
+        rules.content = "@CSS:article@text"
+        rules.title = "@CSS:h1@text"
+        source.ruleContent = rules
+        let book = Book(bookUrl: base + "/book", name: "书", origin: base)
+        var chapter = BookChapter(url: base + "/chapter", title: "第一章", bookUrl: book.bookUrl, index: 0)
+        chapter.imageURL = "https://img.test/from-directory.png"
+        let service = NetworkBookService(transport: transport)
+
+        let withImage = await service.loadContent(book: book, chapter: chapter, source: source)
+        #expect(withImage.diagnostics.isEmpty)
+        #expect(withImage.title == "第一章 标题图")
+        #expect(withImage.titleImageURL == "https://img.test/title.png")
+
+        var plain = BookChapter(url: base + "/chapter2", title: "第二章", bookUrl: book.bookUrl, index: 1)
+        plain.imageURL = "https://img.test/from-directory.png"
+        let withoutImage = await service.loadContent(book: book, chapter: plain, source: source)
+        #expect(withoutImage.title == "仅新标题")
+        #expect(withoutImage.titleImageURL == "https://img.test/from-directory.png")
+    }
 }

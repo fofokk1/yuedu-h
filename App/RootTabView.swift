@@ -738,7 +738,7 @@ private struct BookshelfBookLink: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("书籍信息", systemImage: "info.circle") { showsBookInfo = true }
-            if book.origin != "local", book.type == 0 {
+            if book.isOnLineTxt {
                 Button("阅读离线副本", systemImage: "externaldrive") { showsOfflineCopy = true }
                     .accessibilityIdentifier("bookshelf.offlineCopy")
             }
@@ -1105,6 +1105,13 @@ struct LocalBookImportReviewView: View {
                                         .padding(.vertical, 2)
                                         .background(ReadingTheme.coral.opacity(0.14), in: Capsule())
                                         .foregroundStyle(ReadingTheme.coral)
+                                } else if LocalBookService.isPDF(url) {
+                                    Text("PDF")
+                                        .font(.caption2.weight(.medium))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(ReadingTheme.coral.opacity(0.14), in: Capsule())
+                                        .foregroundStyle(ReadingTheme.coral)
                                 }
                             }
                         }
@@ -1316,7 +1323,7 @@ struct BookshelfReadView: View {
         }
         .task {
             guard reader == nil else { return }
-            let isOnlineRecoverable = book.origin != "local" && [0, 2].contains(book.type)
+            let isOnlineRecoverable = book.origin != "local" && (book.isOnLineTxt || book.isImage)
             let sourceUnavailable = isOnlineRecoverable && (source == nil || source?.enabled == false)
 
             await model.load(book: book, source: source, offlineOnly: offlineOnly) { report in

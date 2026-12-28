@@ -114,6 +114,9 @@ public struct ChapterListReport: Sendable {
 
 public struct ChapterContentReport: Sendable {
     public var title: String?
+    /// Android `BookChapter.imgUrl`: a trailing image URL returned by the
+    /// content `title` rule (`(.*)((?:data|https?):[\s\S]+)$`).
+    public var titleImageURL: String?
     public var content: String
     public var supplementalContent: String?
     public var lyric: String?
@@ -128,15 +131,43 @@ public struct ChapterContentReport: Sendable {
         lyric: String? = nil,
         danmaku: String? = nil,
         diagnostics: [RuleDiagnostic] = [],
-        pagesVisited: Int = 0
+        pagesVisited: Int = 0,
+        titleImageURL: String? = nil
     ) {
         self.title = title
+        self.titleImageURL = titleImageURL
         self.content = content
         self.supplementalContent = supplementalContent
         self.lyric = lyric
         self.danmaku = danmaku
         self.diagnostics = diagnostics
         self.pagesVisited = pagesVisited
+    }
+}
+
+/// Android `BookContent.getContent` splits a content `title` rule result with
+/// `AppPattern.imgRegex = (.*)((?:data|https?):[\s\S]+)$`. A non-empty
+/// prefix becomes the chapter title, an empty prefix keeps the current title,
+/// and the trailing match becomes `BookChapter.imgUrl`. A result without a
+/// matching URL replaces only the title and keeps the existing image.
+public enum ChapterTitleRule {
+    public static let imagePattern = "(.*)((?:data|https?):[\\s\\S]+)$"
+    private static let imageRegex = try? NSRegularExpression(pattern: imagePattern)
+
+    public static func resolve(_ value: String?, currentTitle: String,
+                               currentImageURL: String?) -> (title: String?, imageURL: String?) {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return (nil, currentImageURL)
+        }
+        guard let imageRegex,
+              let match = imageRegex.firstMatch(in: value, options: [],
+                                                range: NSRange(value.startIndex..., in: value)),
+              let titleRange = Range(match.range(at: 1), in: value),
+              let imageRange = Range(match.range(at: 2), in: value) else {
+            return (value, currentImageURL)
+        }
+        let prefix = String(value[titleRange])
+        return (prefix.isEmpty ? currentTitle : prefix, String(value[imageRange]))
     }
 }
 
@@ -620,7 +651,7 @@ public struct NetworkBookService: Sendable {
         if chapter.isVolume, chapter.url.hasPrefix(chapter.title) {
             return .init(content: chapter.tag ?? "")
         }
-        let isAudio = source.bookSourceType == 1
+        let isAudio = book.isAudio
         guard let rules = source.ruleContent,
               let contentRule = nonempty(rules.content) else {
             if isAudio {
@@ -638,6 +669,7 @@ public struct NetworkBookService: Sendable {
         var contents: [String] = []
         var supplemental: String?
         var title: String?
+        var titleImageURL: String? = chapter.imageURL
         var firstDocument: PageDocument?
         var diagnostics: [RuleDiagnostic] = []
         var contentVariables = decodeVariables(book.variable)
@@ -690,11 +722,11 @@ public struct NetworkBookService: Sendable {
                 execution.variables = content.variables
                 contentVariables = execution.variables
                 var pageContent = content.strings.filter { !$0.isEmpty }.joined(separator: "\n")
-                if !isAudio {
+                // Android skips HTML formatting for audio and video books:
+                // their content rule returns resource URLs, not prose.
+                if !book.isAudio && !book.isVideo {
                     pageContent = ChapterImageParser().normalize(pageContent, baseURL: snapshot.finalURL,
-                        allowBareURLs: source.bookSourceType == 2 || rules.imageStyle?.uppercased() == "FULL")
-                }
-                if source.bookSourceType == 0 || source.bookSourceType == 2 {
+                        allowBareURLs: book.isImage || rules.imageStyle?.uppercased() == "FULL")
                     pageContent = ChapterHTMLFormatter().format(pageContent, baseURL: snapshot.finalURL)
                 }
                 if !pageContent.isEmpty { contents.append(pageContent) }
@@ -727,26 +759,26 @@ public struct NetworkBookService: Sendable {
             diagnostics += value.diagnostics
             execution.variables = value.variables
             supplemental = nonempty(value.strings.filter { !$0.isEmpty }.joined(separator: "\n"))
-            if source.bookSourceType == 0, let supplemental {
+            if book.isOnLineTxt, let supplemental {
                 // Text subContent is part of the chapter, including for whole
                 // chapter replacement, reading, caching, TTS and TXT export.
                 contents.append(supplemental)
             }
         }
         // Keep this field for media metadata, not a second copy of text.
-        if source.bookSourceType == 0 { supplemental = nil }
+        if book.isOnLineTxt { supplemental = nil }
         // Legado `BookContent.getContent` 副文: non-text subContent belongs to
         // the media pipeline. A value starting with `http` names the lyric or
         // danmaku resource and is fetched first; a failed fetch is logged and
         // keeps whatever lyric the chapter already had.
         var lyric: String?
         var danmaku: String?
-        if source.bookSourceType == 1 || source.bookSourceType == 4, let rawSubContent = supplemental {
+        if book.isAudio || book.isVideo, let rawSubContent = supplemental {
             let resolved = await resolveMediaSubContent(
                 rawSubContent, source: source, book: book, chapter: chapter,
                 variables: execution.variables, diagnostics: &diagnostics
             )
-            if source.bookSourceType == 1 { lyric = resolved } else { danmaku = resolved }
+            if book.isAudio { lyric = resolved } else { danmaku = resolved }
             supplemental = nil
         }
         var content = contents.joined(separator: "\n")
@@ -764,7 +796,11 @@ public struct NetworkBookService: Sendable {
         if let firstDocument {
             let value = await evaluate(rules.title, in: firstDocument, context: execution)
             diagnostics += value.diagnostics
-            title = nonempty(value.joinedString)
+            let resolved = ChapterTitleRule.resolve(nonempty(value.joinedString),
+                                                    currentTitle: chapter.title,
+                                                    currentImageURL: chapter.imageURL)
+            title = resolved.title
+            titleImageURL = resolved.imageURL
             execution.variables = value.variables
         }
         if isAudio { content = AudioBookSourceResolver.extractAudioMarkup(content) }
@@ -778,7 +814,8 @@ public struct NetworkBookService: Sendable {
             lyric: isAudio ? lyric ?? nonempty(execution.variables["lyric"]) ?? chapter.audioLyric : nil,
             danmaku: danmaku,
             diagnostics: diagnostics,
-            pagesVisited: visited.count
+            pagesVisited: visited.count,
+            titleImageURL: titleImageURL
         )
     }
 

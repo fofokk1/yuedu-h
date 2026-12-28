@@ -652,7 +652,7 @@ private struct CachedReferencePicker: View {
                         }
                     }
                 } else {
-                    let available = library.books.filter { $0.origin != "local" && $0.type == 0 &&
+                    let available = library.books.filter { $0.isOnLineTxt &&
                         (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.author.localizedCaseInsensitiveContains(query)) }
                     if available.isEmpty { Text("未找到网络文字书，请先缓存一本书的正文。").foregroundStyle(.secondary) }
                     ForEach(available) { value in

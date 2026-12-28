@@ -66,7 +66,7 @@ struct FileManagementView: View {
 
     private var localBooks: [Book] { library.books.filter { $0.origin == "local" } }
     private var networkBooks: [Book] {
-        library.books.filter { $0.origin != "local" && $0.type == 0 && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
+        library.books.filter { $0.isOnLineTxt && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
     }
     private func book(for url: URL) -> Book? { library.managedLocalBook(matching: url) }
     private func filename(for url: URL) -> String {
@@ -234,7 +234,7 @@ struct FileManagementView: View {
         }
         Section("文件") {
             if displayedFiles.isEmpty {
-                ReadingUnavailableView(query.isEmpty ? "还没有本地文件" : "没有匹配的文件", systemImage: "doc.text", description: Text("可从系统“文件”导入 TXT、EPUB 或 CBZ / ZIP 漫画包，文件会复制到应用中。"))
+                ReadingUnavailableView(query.isEmpty ? "还没有本地文件" : "没有匹配的文件", systemImage: "doc.text", description: Text("可从系统“文件”导入 TXT、EPUB、PDF 或 CBZ / ZIP 漫画包，文件会复制到应用中。"))
                 Button("导入本地书 / 漫画", systemImage: "plus") { importsFile = true }
                     .foregroundStyle(ReadingTheme.accent)
             }
@@ -249,7 +249,7 @@ struct FileManagementView: View {
                 }
                 .tag(file.url)
                 .contextMenu {
-                    if let book = book(for: file.url), !LocalBookService.isComicArchive(file.url) {
+                    if let book = book(for: file.url), LocalBookService.isEditionSource(file.url) {
                         Button("导出 TXT / EPUB", systemImage: "book.closed") { editionBook = book }
                     }
                     Button("导出原文件", systemImage: "square.and.arrow.up") { export(file) }
@@ -258,7 +258,7 @@ struct FileManagementView: View {
                 }
                 .swipeActions {
                     Button("删除", role: .destructive) { pendingDeletion = [file.url] }
-                    if let book = book(for: file.url), !LocalBookService.isComicArchive(file.url) {
+                    if let book = book(for: file.url), LocalBookService.isEditionSource(file.url) {
                         Button("选章导出", systemImage: "book.closed") { editionBook = book }.tint(.blue)
                     } else {
                         Button("导出", systemImage: "square.and.arrow.up") { export(file) }.tint(.blue)

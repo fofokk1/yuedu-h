@@ -163,7 +163,7 @@ actor EditionComposer {
         var chapters = try await repository.load(bookURL: book.bookUrl)
         if book.origin == "local" {
             guard let url = LocalBookService.resolveLocalFileURL(for: book.bookUrl) else { throw LocalBookError.missingFile }
-            guard !LocalBookService.isComicArchive(url) else { throw LocalBookError.unsupportedFormat }
+            guard LocalBookService.isEditionSource(url) else { throw LocalBookError.unsupportedFormat }
             if chapters.isEmpty { chapters = try local.loadChapters(book: book).chapters }
         }
         guard chapters.allSatisfy({ $0.bookUrl == book.bookUrl }) else { throw EditionError.wrongBook }

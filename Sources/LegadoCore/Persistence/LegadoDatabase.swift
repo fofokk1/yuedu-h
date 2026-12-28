@@ -291,6 +291,27 @@ public actor LegadoDatabase {
         try transaction { try writeChapters(chapters, bookURL: bookURL) }
     }
 
+    /// Rewrites the payload of a single directory row in place. Reading and
+    /// updating must be atomic relative to a concurrent directory replacement.
+    public func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) throws {
+        if lastDirectory?.bookURL == bookURL { lastDirectory = nil }
+        try transaction {
+            let chapters = try loadChapters(bookURL: bookURL)
+            guard let index = chapters.firstIndex(where: { $0.url == chapterURL }) else { return }
+            var chapter = chapters[index]
+            chapter.title = title
+            if let imageURL { chapter.imageURL = imageURL }
+
+            let statement = try prepare("UPDATE chapters SET payload = ? WHERE book_url = ? AND url = ?")
+            defer { sqlite3_finalize(statement) }
+            try bind(try encoder.encode(chapter), to: statement, at: 1)
+            try bind(bookURL, to: statement, at: 2)
+            try bind(chapterURL, to: statement, at: 3)
+            try stepDone(statement)
+            if lastDirectory?.bookURL == bookURL { lastDirectory = nil }
+        }
+    }
+
     private func writeChapters(_ chapters: [BookChapter], bookURL: String) throws {
         if lastDirectory?.bookURL == bookURL { lastDirectory = nil }
         let delete = try prepare("DELETE FROM chapters WHERE book_url = ?")
@@ -1554,6 +1575,9 @@ public actor SQLiteBookChapterRepository: BookChapterRepository {
         try await database.replaceChapters(chapters, bookURL: bookURL)
     }
     public func remove(bookURL: String) async throws { try await database.removeChapters(bookURL: bookURL) }
+    public func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) async throws {
+        try await database.updateChapterMetadata(bookURL: bookURL, chapterURL: chapterURL, title: title, imageURL: imageURL)
+    }
 }
 
 public actor SQLiteReadingActivityRepository: ReadingActivityRepository {

@@ -79,7 +79,7 @@ struct WebDAVBackupView: View {
             }
             .disabled(!coordinator.settings.autoBackupEnabled)
             .onChange(of: coordinator.settings.autoBackupIntervalHours) { _ in coordinator.persistConfiguration() }
-            Toggle("包含本地 TXT 和 EPUB", isOn: $coordinator.settings.includeLocalBooks)
+            Toggle("包含本地 TXT、EPUB 和 PDF", isOn: $coordinator.settings.includeLocalBooks)
                 .onChange(of: coordinator.settings.includeLocalBooks) { _ in coordinator.persistConfiguration() }
             Toggle("包含阅读外观和背景图", isOn: $coordinator.settings.includeReaderAppearance)
                 .onChange(of: coordinator.settings.includeReaderAppearance) { _ in coordinator.persistConfiguration() }

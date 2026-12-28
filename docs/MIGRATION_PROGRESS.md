@@ -2,6 +2,18 @@
 
 > 提交前清理（2026-11-07）：按用户要求删除本次临时日志、xcresult、截图/附件、PR元数据快照、Kotlin对照执行临时目录及可再生编译产物/Python缓存，释放约2.14 GiB。下文原始日志路径为历史验证记录，现已清理；测试结论、失败经过及可重跑的测试/fixture仍保留。清理前后对267个已有及待提交项目文件做SHA-256核对，内容一致；随后仅补充本清理说明。Android只读副本、依赖源码缓存和此前的发布/设计/补丁资料保留。此次仅清理文件，未重新运行测试。
 
+## 2026-12-28 追加：P1 兼容性本地补完（PDF 全链路等）
+
+本轮按“先把其他完成了，CI 可以等会”的要求继续本地收尾，未 push、未触发或轮询 GitHub Actions，也未下载 IPA。改动集中在 P1 本地格式与网络阅读兼容：
+
+- 本地 PDF：新增 `PDFBook`（`legado-pdf` scheme、按 10 页/章分段、封面 PNG、按页渲染、元数据 `type=2`），已接入 `LocalBookService` 的扩展名识别、封面/目录/正文/导入、文件管理/局域网/备份/系统打开方式/来源提示/编辑导出排除、发现页搜索跳过与阅读图片链；MOBI/UMD/压缩包仍未迁移。
+- 网络正文：补内嵌图片失败请求抑制与并发窗口合并（CONTENT-006 待真实验证）；`title` 规则拆分末尾图片地址并回写章节仓库/缓存/离线副本与标题图渲染（NET-012）；音视频 `subContent` 的 URL 拉取歌词/弹幕（NET-011，提交 `b32a3ad`）。
+- 书源回调：`callBackJs`/`payAction` 服务及详情、阅读、听书入口已在前序本地提交中落地（NET-013，提交 `4e3ab27`、`2e7ab8a`）。
+- 书架类型：Android `type` 位标志与旧存储兼容、系统分组推导已在前序本地提交中落地（SHELF-008，提交 `627f561`），并补 `isOnLineTxt` 一致性判断。
+- 回归测试：新增/扩充 `PDFBookTests`、`ChapterTitleImageTests` 及相关仓库/数据库/网络测试（仅写入，未在 Windows 执行）。
+
+验证边界：Windows 环境仅有 tree-sitter 静态语法检查；`Sources`、`App`、`Tests` 检查除未修改的 `ReaderRegressionTests.swift` 既有解析误报外无新增报错。`git diff --check`、Info.plist 解析与 `project.pbxproj` PDF 文件登记检查通过。未进行真实 Swift 编译、PDFKit 链接、Xcode 构建或 iOS 模拟器/真机运行；PDFKit/CoreGraphics API 签名与交互需等 macOS/CI 验证。未 push、未运行云端 CI。
+
 ## 最新追加：搜索、阅读、书源 Bug 修复（2026-11-07，已按用户要求收尾）
 
 用户反馈前两轮对使用体验的价值不明显，将当前范围收窄到搜索、阅读、书源，并明确从 PR 寻找问题。已枚举参考仓库全部 211 条 PR 的元数据，审查相关改动及讨论，按证据区分 PR 线索、Issue 反馈和 iOS 独立发现。未恢复全项目功能扩展。

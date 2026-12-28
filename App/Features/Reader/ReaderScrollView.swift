@@ -573,6 +573,11 @@ final class ReaderScrollChapterLayout {
         if hasHeading {
             attributed.append(NSAttributedString(string: chapter.title + "\n", attributes: typography.headingAttributes))
         }
+        if configuration.titleMode != 2 {
+            let titleImage = configuration.media.titleImage(chapter.titleImageURL, chapter: chapter.id, width: textWidth,
+                                                            attributes: typography.bodyAttributes)
+            if titleImage.length > 0 { attributed.append(titleImage) }
+        }
         bodyStart = attributed.length
         let body = chapter.error.map { "本章加载失败\n\n\($0)\n\n轻点打开阅读菜单。\n" } ?? (chapter.content.isEmpty ? "本章暂无正文\n" : chapter.content)
         inline = configuration.media.document(body, chapter: chapter.id)

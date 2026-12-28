@@ -11,6 +11,16 @@
 - 未找到适用于当前 iOS/Android 目录的 AGENTS.md。Android 原始源码不得修改。
 - 恢复时先读本文件、MIGRATION_TODO.md、MIGRATION_PROGRESS.md，再检查当前 diff 和关键测试；禁止把“文件存在”“模型字段存在”“编译成功”当成完整迁移。
 
+## 2026-12-28 追加：P1 本地 PDF 与兼容性源码范围
+
+本轮按用户“先把其他完成了，CI 可以等会”的要求只在本地推进，未 push、未触发/轮询 GitHub Actions。下面记录源码追踪/实现范围；执行环境为 Windows，无 Xcode、PDFKit 与 iOS 运行时，**只完成源码静态检查，未完成真实编译、链接与系统级审计**。
+
+- 本地格式（LOCAL-006）：对照 Android `LocalBook` 本地格式分支，新增 PDF 链路：`legado-pdf` 图片地址 scheme、按 10 页/章分段、封面、按页渲染、LRU 缓存、文件/元数据/阅读入口、系统文档类型与导入导出边界；MOBI/UMD/压缩包仍不支持，需另行迁移。
+- 网络图文（CONTENT-006/NET-012）：追踪 `BookContent` 的正文 title/图片链，新增正文 title 规则末尾图片 URL 拆分、章节仓库原子单行更新、缓存/离线副本字段和阅读页标题图渲染；补充内嵌图片失败请求抑制与并发窗口合并。
+- 媒体副文（NET-011）：音频歌词/视频弹幕 `subContent` 支持 URL 拉取；失败保留原值并记录诊断。未完成原生媒体播放器/后台/DRM 等系统边界审计。
+- 书源回调与书架（NET-013/SHELF-008）：已在本地提交中接入 `callBackJs`/`payAction` 与 Android `type` 位标志兼容。仅表示对应源码路径补齐，不代表第三方书源或真实 iOS 设备验证通过。
+- 仍开放：`SEARCH-006` 动态发现控件、`NET-009` 引擎级取消/硬超时、`AUDIT-REMAINING` 系统级真实调用链审计。完整验证依赖后续 macOS/CI 与设备测试。
+
 ## 2026-11-07 追加：按 PR 线索排查搜索、阅读、书源 Bug
 
 用户收窄目标为以上三类 Bug，并要求从 PR 寻找线索。通过 GitHub API 分三页枚举 `Luoyacheng/legado-E` 全部 211 条 PR 元数据（含关闭项，非全部代码审查），快照保存在 `.build/migration-audit/pr-bug-candidates-20261107.json`。实际检查相关 PR 的 diff/讨论，再沿当前 iOS 调用链核对；不将 PR 标题或 Android 用户反馈直接认定为 iOS Bug。

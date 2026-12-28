@@ -1408,8 +1408,9 @@ struct ReaderView: View {
     private var mediaChapters: [ReaderScrollChapter] {
         guard !model.hasImageContent else { return [] }
         let chapters = pageAnimation == 3 ? model.visibleScrollChapters :
-            [ReaderScrollChapter(id: model.currentIndex, title: model.title, content: model.content)]
-        return chapters.filter { $0.content.contains("<") }
+            [ReaderScrollChapter(id: model.currentIndex, title: model.title, titleImageURL: model.titleImageURL,
+                                 content: model.content)]
+        return chapters.filter { $0.content.contains("<") || $0.titleImageURL != nil }
     }
 
     private var visibleHighlights: [ReaderHighlightSpan] {
@@ -1604,10 +1605,13 @@ struct ReaderView: View {
         ReaderTextView(
             text: readerDisplayText,
             title: model.title,
+            titleImageURL: model.titleImageURL,
             previousTitle: pageAnimation == 3 ? model.previousTitle : nil,
+            previousTitleImageURL: pageAnimation == 3 ? model.previousTitleImageURL : nil,
             previousText: pageAnimation == 3 ? model.previousContent : "",
             isPreviousReady: pageAnimation == 3 && model.isPreviousWindowReady,
             continuationTitle: pageAnimation == 3 ? model.continuationTitle : nil,
+            continuationTitleImageURL: pageAnimation == 3 ? model.continuationTitleImageURL : nil,
             continuationText: pageAnimation == 3 ? model.continuationContent : "",
             isContinuationReady: pageAnimation == 3 && model.isContinuationWindowReady,
             isVolume: model.currentChapter?.isVolume == true,
@@ -3758,7 +3762,7 @@ struct ReaderView: View {
                     if model.isOfflineCopy {
                         Text("离线副本只读本机保存的文字。书架和云端的阅读位置保持不变。")
                     } else if !model.canEditContent {
-                        Text("本地 TXT / EPUB 直接读取原文件。本章编辑与网络刷新仅对网络书籍开放。")
+                        Text("本地 TXT / EPUB / PDF 直接读取原文件。本章编辑与网络刷新仅对网络书籍开放。")
                     } else if findsReadableChapter {
                         Text("加载失败时会用书名搜索已启用的同类书源。找到本章后可先预览，确认后才换源。")
                     }

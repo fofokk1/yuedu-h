@@ -206,12 +206,14 @@ extension ReaderChapterDirectory {
 /// can both lose information, so switching modes must always start here.
 struct ReaderChapterInput: Sendable, Equatable {
     let title: String
+    let titleImageURL: String?
     let content: String
     let diagnostics: [RuleDiagnostic]
     let editedByAI: Bool
 
     init(_ report: ChapterContentReport, chapter: BookChapter, editedByAI: Bool = false) {
         title = report.title ?? chapter.title
+        titleImageURL = report.titleImageURL ?? chapter.imageURL
         content = report.content
         diagnostics = report.diagnostics
         self.editedByAI = editedByAI
@@ -221,6 +223,7 @@ struct ReaderChapterInput: Sendable, Equatable {
 struct ReaderScrollChapter: Identifiable, Equatable {
     let id: Int
     let title: String
+    var titleImageURL: String? = nil
     let content: String
     var error: String? = nil
     var hasComments = false
@@ -294,6 +297,7 @@ final class ReaderViewModel: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var isWaitingForSource = false
     @Published private(set) var title: String
+    @Published private(set) var titleImageURL: String? = nil
     @Published private(set) var content = "" {
         didSet {
             cachedParagraphs = nil
@@ -315,7 +319,7 @@ final class ReaderViewModel: ObservableObject {
     private func updateImageBlocks() {
         hasImageContent = false
         guard !isOfflineCopy else { imageBlocks = []; return }
-        let isComicBook = source?.bookSourceType == 2 || book.type == 2
+        let isComicBook = book.isImage || source?.bookSourceType == 2
         let allowBareURLs = isComicBook || source?.ruleContent?.imageStyle?.uppercased() == "FULL"
         guard allowBareURLs || content.range(of: "<img", options: .caseInsensitive) != nil
                 || content.range(of: "<mip-img", options: .caseInsensitive) != nil
@@ -383,8 +387,10 @@ final class ReaderViewModel: ObservableObject {
         }
     }
     @Published private(set) var previousTitle = ""
+    @Published private(set) var previousTitleImageURL: String?
     @Published private(set) var previousContent = ""
     @Published private(set) var continuationTitle = ""
+    @Published private(set) var continuationTitleImageURL: String?
     @Published private(set) var continuationContent = ""
     @Published private(set) var isPreviousWindowReady = false
     @Published private(set) var isContinuationWindowReady = false
@@ -435,7 +441,7 @@ final class ReaderViewModel: ObservableObject {
     var onlineSource: BookSource? { source }
     var isAudioBook: Bool {
         guard let source else { return false }
-        return source.bookSourceType == 1 || (book.type == 1 && book.origin != "local" && source.id == book.origin)
+        return source.bookSourceType == 1 || (book.isAudio && !book.isLocal && source.id == book.origin)
     }
     var chapterConfiguration: String? { source?.chapterConfiguration }
     let chapterCache: ChapterContentCache
@@ -445,6 +451,7 @@ final class ReaderViewModel: ObservableObject {
     private var previousPreparation: Task<Void, Never>?
     private var upcomingRequests: [String: Task<CoordinatedChapterContent, Never>] = [:]
     private let settingsStore: ApplicationSettingsStore
+    private let chapterRepository: (any BookChapterRepository)?
     private var preloadCount = 0
     private var readingRules: [ReplaceRule] = []
     private var initialContentStamp: ChapterContentStamp?
@@ -517,6 +524,8 @@ final class ReaderViewModel: ObservableObject {
             isLoadingScrollBehind = true
         }
         let revision = scrollRevision
+        let requestedSourceID = source?.id
+        let requestedBookURL = book.bookUrl
         defer {
             if revision == scrollRevision {
                 if direction > 0 { isLoadingScrollAhead = false }
@@ -532,12 +541,18 @@ final class ReaderViewModel: ObservableObject {
             // in flight. Installing its result now would create a chapter gap.
             guard scrollChapters.contains(where: { $0.id == edge }) else { return }
             let chapter = ReaderScrollChapter(
-                id: index, title: value.title, content: value.content, error: value.error,
-                hasComments: commentsTarget(at: index) != nil, changes: value.changes, original: value.original
+                id: index, title: value.title, titleImageURL: value.titleImageURL, content: value.content,
+                error: value.error, hasComments: commentsTarget(at: index) != nil, changes: value.changes,
+                original: value.original
             )
             if !scrollChapters.contains(where: { $0.id == index }) {
                 scrollChapters.append(chapter)
                 scrollChapters.sort { $0.id < $1.id }
+            }
+            if let original = value.original {
+                await persistChapterMetadata(from: original, chapter: chapters[index], index: index,
+                                             generation: chapterLoadGeneration, sourceID: requestedSourceID,
+                                             bookURL: requestedBookURL, requireCurrentChapter: false)
             }
         }
     }
@@ -546,14 +561,23 @@ final class ReaderViewModel: ObservableObject {
         guard chapters.indices.contains(index), !scrollRetries.contains(index) else { return }
         if currentIndex == index { resetChapterLookup() }
         let revision = scrollRevision
+        let requestedSourceID = source?.id
+        let requestedBookURL = book.bookUrl
         scrollRetries.insert(index)
         defer { if revision == scrollRevision { scrollRetries.remove(index) } }
         let value = await loadAdjacentChapter(chapters[index], rules: rules, forceRefresh: true)
         guard revision == scrollRevision, !Task.isCancelled,
               let slot = scrollChapters.firstIndex(where: { $0.id == index }) else { return }
-        scrollChapters[slot] = .init(id: index, title: value.title, content: value.content, error: value.error,
-                                     hasComments: commentsTarget(at: index) != nil, changes: value.changes, original: value.original)
+        scrollChapters[slot] = .init(id: index, title: value.title, titleImageURL: value.titleImageURL,
+                                     content: value.content, error: value.error,
+                                     hasComments: commentsTarget(at: index) != nil, changes: value.changes,
+                                     original: value.original)
         if currentIndex == index { setContinuousChapter(scrollChapters[slot]) }
+        if let original = value.original {
+            await persistChapterMetadata(from: original, chapter: chapters[index], index: index,
+                                         generation: chapterLoadGeneration, sourceID: requestedSourceID,
+                                         bookURL: requestedBookURL, requireCurrentChapter: false)
+        }
     }
 
     @discardableResult
@@ -575,6 +599,7 @@ final class ReaderViewModel: ObservableObject {
         currentIndex = chapter.id
         currentOriginal = chapter.original
         title = chapter.title
+        titleImageURL = chapter.titleImageURL
         content = chapter.content
         changePreviews = chapter.changes
         diagnostics = []
@@ -583,7 +608,7 @@ final class ReaderViewModel: ObservableObject {
     }
 
     private func scrollChapterForCurrentContent() -> ReaderScrollChapter {
-        .init(id: currentIndex, title: title, content: content,
+        .init(id: currentIndex, title: title, titleImageURL: titleImageURL, content: content,
               error: currentChapterError, hasComments: commentsTarget(at: currentIndex) != nil, changes: changePreviews,
               original: currentOriginal)
     }
@@ -604,7 +629,8 @@ final class ReaderViewModel: ObservableObject {
         service: any ChapterContentLoading = NetworkBookService(),
         cache: ChapterContentCache = .live(),
         settingsStore: ApplicationSettingsStore = .shared,
-        chineseConverterMode: ChineseConverterMode = ReaderViewModel.preferredChineseConverterMode
+        chineseConverterMode: ChineseConverterMode = ReaderViewModel.preferredChineseConverterMode,
+        chapterRepository: any BookChapterRepository = AppBookChapterRepository.live()
     ) {
         let resolvedIndex = Self.validIndex(initialIndex, chapters: chapters)
         self.book = book
@@ -613,12 +639,14 @@ final class ReaderViewModel: ObservableObject {
         currentIndex = resolvedIndex
         self.source = source
         self.settingsStore = settingsStore
+        self.chapterRepository = chapterRepository
         localService = .init()
         chapterCache = cache
         contentCoordinator = .init(loader: service, cache: cache)
         requestedPosition = resolvedIndex == book.durChapterIndex ? max(book.durChapterPos, 0) : 0
         title = ChineseScriptConverter().convert(chapters.indices.contains(resolvedIndex) ? chapters[resolvedIndex].title : book.name,
                                                   mode: chineseConverterMode)
+        titleImageURL = chapters.indices.contains(resolvedIndex) ? chapters[resolvedIndex].imageURL : nil
     }
 
     convenience init(offline copy: OfflineTextCopy, book: Book, chapters: [BookChapter],
@@ -652,12 +680,14 @@ final class ReaderViewModel: ObservableObject {
         currentIndex = resolvedIndex
         source = nil
         settingsStore = .shared
+        chapterRepository = nil
         self.localService = localService
         chapterCache = cache
         contentCoordinator = .init(cache: cache)
         requestedPosition = resolvedIndex == book.durChapterIndex ? max(book.durChapterPos, 0) : 0
         title = ChineseScriptConverter().convert(chapters.indices.contains(resolvedIndex) ? chapters[resolvedIndex].title : book.name,
                                                   mode: chineseConverterMode)
+        titleImageURL = chapters.indices.contains(resolvedIndex) ? chapters[resolvedIndex].imageURL : nil
     }
 
     var currentChapter: BookChapter? { chapters.indices.contains(currentIndex) ? chapters[currentIndex] : nil }
@@ -840,6 +870,9 @@ final class ReaderViewModel: ObservableObject {
                                            mode: chineseConverterMode, editedByAI: cached.isEditedByAI)
         guard !Task.isCancelled, generation == chapterLoadGeneration, rulesAtOpen == readingRules,
               let stamp = cached.stamp, chapterCache.isCurrent(stamp) else { return }
+        await persistChapterMetadata(from: processed.original, chapter: chapter, index: currentIndex,
+                                     generation: generation, sourceID: source.id, bookURL: book.bookUrl)
+        guard !Task.isCancelled, generation == chapterLoadGeneration, rulesAtOpen == readingRules else { return }
         display(processed, cached: true)
         initialContentStamp = stamp
         rememberPrepared(processed, chapter: chapter, stamp: stamp)
@@ -900,9 +933,67 @@ final class ReaderViewModel: ObservableObject {
         loadedFromCache = cached
         changePreviews = processed.body.changes
         title = processed.body.title
+        titleImageURL = processed.original.titleImageURL
         content = processed.body.content
         diagnostics = processed.original.diagnostics + processed.body.diagnostics
         hasLoadedCurrentChapter = true
+    }
+
+    /// Persist a corrected chapter title or title image only while the request
+    /// still belongs to the visible online edition. Directory replacement stays
+    /// atomic in the repository; this guard prevents stale async results from
+    /// touching a chapter the reader already left or switched away from.
+    private func persistChapterMetadata(
+        from original: ReaderChapterInput,
+        chapter: BookChapter,
+        index: Int,
+        generation: Int,
+        sourceID: String?,
+        bookURL: String,
+        requireCurrentChapter: Bool = true
+    ) async {
+        guard generation == chapterLoadGeneration,
+              !Task.isCancelled,
+              book.bookUrl == bookURL,
+              let sourceID,
+              source?.id == sourceID,
+              book.origin == sourceID,
+              !book.isLocal,
+              !isOfflineCopy,
+              demoChapterContent == nil,
+              chapters.indices.contains(index),
+              chapters[index].url == chapter.url,
+              chapters[index].bookUrl == bookURL,
+              !requireCurrentChapter || currentIndex == index else { return }
+
+        var updated = chapters[index]
+        let title = original.title
+        let imageURL = original.titleImageURL ?? updated.imageURL
+        guard updated.title != title || updated.imageURL != imageURL else { return }
+        updated.title = title
+        if let imageURL { updated.imageURL = imageURL }
+        chapters[index] = updated
+
+        guard !Task.isCancelled,
+              generation == chapterLoadGeneration,
+              book.bookUrl == bookURL,
+              let sourceID,
+              source?.id == sourceID,
+              book.origin == sourceID,
+              !book.isLocal,
+              !isOfflineCopy,
+              demoChapterContent == nil,
+              chapters.indices.contains(index),
+              chapters[index].url == chapter.url,
+              chapters[index].bookUrl == bookURL,
+              !requireCurrentChapter || currentIndex == index,
+              let repository = chapterRepository else { return }
+        try? await repository.updateChapterMetadata(
+            bookURL: bookURL,
+            chapterURL: chapter.url,
+            title: updated.title,
+            imageURL: updated.imageURL
+        )
     }
 
     /// Audio positions are milliseconds. Keep the raw request options and lyrics
@@ -942,6 +1033,8 @@ final class ReaderViewModel: ObservableObject {
         guard !isAudioBook, let chapter = currentChapter, !isLoading else { return }
         let requestedIndex = currentIndex
         let requestedGeneration = chapterLoadGeneration
+        let requestedSourceID = source?.id
+        let requestedBookURL = book.bookUrl
         if let stamp = initialContentStamp {
             initialContentStamp = nil
             if !chapterCache.isCurrent(stamp) || readingRules != (usesReplaceRules ? rules : []) {
@@ -1036,6 +1129,10 @@ final class ReaderViewModel: ObservableObject {
         let processed = await Self.process(report, book: book, chapter: chapter, rules: readingRules,
                                            mode: chineseConverterMode, editedByAI: editedByAI)
         guard requestedGeneration == chapterLoadGeneration, !Task.isCancelled else { return }
+        await persistChapterMetadata(from: processed.original, chapter: chapter, index: requestedIndex,
+                                     generation: requestedGeneration, sourceID: requestedSourceID,
+                                     bookURL: requestedBookURL)
+        guard requestedGeneration == chapterLoadGeneration, !Task.isCancelled else { return }
         display(processed, cached: fromCache)
         if let stamp, report.diagnostics.isEmpty { rememberPrepared(processed, chapter: chapter, stamp: stamp) }
         if !content.isEmpty, !diagnostics.contains(where: { $0.severity == .error }) {
@@ -1055,6 +1152,7 @@ final class ReaderViewModel: ObservableObject {
             previousLoadedIndex = previousIndex
             previousOriginal = nil
             previousTitle = previousIndex.map { directory.rows[$0].title } ?? ""
+            previousTitleImageURL = previousIndex.flatMap { chapters.indices.contains($0) ? chapters[$0].imageURL : nil }
             previousContent = ""
             isPreviousWindowReady = false
         }
@@ -1063,6 +1161,7 @@ final class ReaderViewModel: ObservableObject {
             continuationLoadedIndex = nextIndex
             continuationOriginal = nil
             continuationTitle = nextIndex.map { directory.rows[$0].title } ?? ""
+            continuationTitleImageURL = nextIndex.flatMap { chapters.indices.contains($0) ? chapters[$0].imageURL : nil }
             continuationContent = ""
             isContinuationWindowReady = false
         }
@@ -1072,6 +1171,8 @@ final class ReaderViewModel: ObservableObject {
         prepareAdjacentWindows()
         let requestedIndex = currentIndex
         let requestedGeneration = chapterLoadGeneration
+        let requestedSourceID = source?.id
+        let requestedBookURL = book.bookUrl
         let previousIndex = previousLoadedIndex
         let nextIndex = continuationLoadedIndex
         let needsPrevious = previousIndex != nil && !isPreviousWindowReady
@@ -1088,22 +1189,36 @@ final class ReaderViewModel: ObservableObject {
         if continuationLoadedIndex == nextIndex, needsNext {
             continuationOriginal = resolvedNext?.original
             continuationTitle = resolvedNext?.title ?? nextIndex.map { directory.rows[$0].title } ?? ""
+            continuationTitleImageURL = resolvedNext?.titleImageURL
+                ?? nextIndex.flatMap { chapters.indices.contains($0) ? chapters[$0].imageURL : nil }
             continuationContent = resolvedNext?.content ?? ""
             continuationChanges = resolvedNext?.changes ?? []
             isContinuationWindowReady = true
+            if let nextIndex, let original = resolvedNext?.original {
+                await persistChapterMetadata(from: original, chapter: chapters[nextIndex], index: nextIndex,
+                                             generation: requestedGeneration, sourceID: requestedSourceID,
+                                             bookURL: requestedBookURL, requireCurrentChapter: false)
+            }
         }
         let resolvedPrevious = await previousValue
         guard requestedGeneration == chapterLoadGeneration, requestedIndex == currentIndex, !Task.isCancelled else { return }
         if previousLoadedIndex == previousIndex, needsPrevious {
             previousOriginal = resolvedPrevious?.original
             previousTitle = resolvedPrevious?.title ?? previousIndex.map { directory.rows[$0].title } ?? ""
+            previousTitleImageURL = resolvedPrevious?.titleImageURL
+                ?? previousIndex.flatMap { chapters.indices.contains($0) ? chapters[$0].imageURL : nil }
             previousContent = resolvedPrevious?.content ?? ""
             previousChanges = resolvedPrevious?.changes ?? []
             isPreviousWindowReady = true
+            if let previousIndex, let original = resolvedPrevious?.original {
+                await persistChapterMetadata(from: original, chapter: chapters[previousIndex], index: previousIndex,
+                                             generation: requestedGeneration, sourceID: requestedSourceID,
+                                             bookURL: requestedBookURL, requireCurrentChapter: false)
+            }
         }
     }
 
-    private typealias AdjacentChapter = (title: String, content: String, error: String?,
+    private typealias AdjacentChapter = (title: String, titleImageURL: String?, content: String, error: String?,
                                          changes: [RuleChangePreview], original: ReaderChapterInput?)
 
     private func loadAdjacentChapter(
@@ -1112,7 +1227,8 @@ final class ReaderViewModel: ObservableObject {
         forceRefresh: Bool = false
     ) async -> AdjacentChapter {
         if !forceRefresh, rules == readingRules, let prepared = preparedContent(for: chapter)?.text {
-            return (prepared.body.title, prepared.body.content, nil, prepared.body.changes, prepared.original)
+            return (prepared.body.title, prepared.original.titleImageURL, prepared.body.content, nil,
+                    prepared.body.changes, prepared.original)
         }
         let report: ChapterContentReport
         var stamp: ChapterContentStamp?
@@ -1141,7 +1257,8 @@ final class ReaderViewModel: ObservableObject {
                     try localService.loadContent(book: book, chapter: chapter)
                 }.value
             } catch {
-                return (ChineseScriptConverter().convert(chapter.title, mode: chineseConverterMode), "", error.localizedDescription, [], nil)
+                return (ChineseScriptConverter().convert(chapter.title, mode: chineseConverterMode), chapter.imageURL,
+                        "", error.localizedDescription, [], nil)
             }
         }
         let processed = await Self.process(report, book: book, chapter: chapter, rules: usesReplaceRules ? rules : [],
@@ -1153,7 +1270,7 @@ final class ReaderViewModel: ObservableObject {
         if let stamp, error == nil, report.diagnostics.isEmpty, rules == readingRules {
             rememberPrepared(processed, chapter: chapter, stamp: stamp)
         }
-        return (body.title, body.content, error, body.changes, processed.original)
+        return (body.title, processed.original.titleImageURL, body.content, error, body.changes, processed.original)
     }
 
     enum ChapterEditError: LocalizedError {
@@ -1183,7 +1300,7 @@ final class ReaderViewModel: ObservableObject {
                     cached: true)
         }
         if let slot = scrollChapters.firstIndex(where: { $0.id == currentIndex }) {
-            scrollChapters[slot] = .init(id: currentIndex, title: title, content: content,
+            scrollChapters[slot] = .init(id: currentIndex, title: title, titleImageURL: titleImageURL, content: content,
                                          hasComments: commentsTarget(at: currentIndex) != nil,
                                          changes: changePreviews, original: currentOriginal)
         }
@@ -1210,7 +1327,7 @@ final class ReaderViewModel: ObservableObject {
         let input = ReaderChapterInput(.init(title: originalTitle, content: value), chapter: chapter, editedByAI: true)
         display(ProcessedChapter(input, book: book, chapter: chapter, rules: [], mode: chineseConverterMode), cached: true)
         if let slot = scrollChapters.firstIndex(where: { $0.id == currentIndex }) {
-            scrollChapters[slot] = .init(id: currentIndex, title: title, content: content,
+            scrollChapters[slot] = .init(id: currentIndex, title: title, titleImageURL: titleImageURL, content: content,
                                          hasComments: commentsTarget(at: currentIndex) != nil,
                                          changes: changePreviews, original: currentOriginal)
         }
@@ -1228,13 +1345,13 @@ final class ReaderViewModel: ObservableObject {
         if let restored {
             let report = ChapterContentReport(title: restored.title, content: restored.content,
                                               supplementalContent: restored.supplementalContent, lyric: restored.lyric,
-                                              danmaku: restored.danmaku)
+                                              danmaku: restored.danmaku, titleImageURL: restored.titleImageURL)
             let processed = await Self.process(report, book: book, chapter: chapter, rules: usesReplaceRules ? rules : [],
                                                mode: chineseConverterMode, editedByAI: false)
             guard generation == chapterLoadGeneration, currentChapter?.id == chapter.id else { return }
             display(processed, cached: true)
             if let slot = scrollChapters.firstIndex(where: { $0.id == currentIndex }) {
-                scrollChapters[slot] = .init(id: currentIndex, title: title, content: content,
+                scrollChapters[slot] = .init(id: currentIndex, title: title, titleImageURL: titleImageURL, content: content,
                                              hasComments: commentsTarget(at: currentIndex) != nil,
                                              changes: changePreviews, original: currentOriginal)
             }
@@ -1244,10 +1361,17 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func nextSpeechContent(rules: [ReplaceRule]) async -> String? {
-        guard let chapter = nextReadableChapter(after: currentIndex) else { return nil }
+        guard let chapter = nextReadableChapter(after: currentIndex), let index = chapters.firstIndex(of: chapter) else { return nil }
         let generation = chapterLoadGeneration
+        let sourceID = source?.id
+        let bookURL = book.bookUrl
         let value = await loadAdjacentChapter(chapter, rules: rules)
         guard generation == chapterLoadGeneration, !Task.isCancelled, !value.content.isEmpty else { return nil }
+        if let original = value.original {
+            await persistChapterMetadata(from: original, chapter: chapter, index: index,
+                                         generation: generation, sourceID: sourceID, bookURL: bookURL,
+                                         requireCurrentChapter: false)
+        }
         return value.content
     }
 
@@ -1320,10 +1444,12 @@ final class ReaderViewModel: ObservableObject {
         }
         let oldIndex = currentIndex
         let oldTitle = title
+        let oldTitleImageURL = titleImageURL
         let oldContent = content
         let promotedContentResolved = isContinuationWindowReady
         currentIndex = value
         title = continuationTitle.isEmpty ? directory.rows[value].title : continuationTitle
+        titleImageURL = continuationTitleImageURL ?? chapters[value].imageURL
         previousOriginal = currentOriginal
         currentOriginal = continuationOriginal
         continuationOriginal = nil
@@ -1336,10 +1462,12 @@ final class ReaderViewModel: ObservableObject {
         hasLoadedCurrentChapter = promotedContentResolved
         previousLoadedIndex = oldIndex
         previousTitle = oldTitle
+        previousTitleImageURL = oldTitleImageURL
         previousContent = oldContent
         isPreviousWindowReady = true
         continuationLoadedIndex = nil
         continuationTitle = ""
+        continuationTitleImageURL = nil
         continuationContent = ""
         isContinuationWindowReady = false
         isLoading = false
@@ -1351,10 +1479,12 @@ final class ReaderViewModel: ObservableObject {
         guard let value = navigationIndex(direction: -1), hasPreviousWindow else { return }
         let oldIndex = currentIndex
         let oldTitle = title
+        let oldTitleImageURL = titleImageURL
         let oldContent = content
         let promotedContentResolved = isPreviousWindowReady
         currentIndex = value
         title = previousTitle.isEmpty ? directory.rows[value].title : previousTitle
+        titleImageURL = previousTitleImageURL ?? chapters[value].imageURL
         continuationOriginal = currentOriginal
         currentOriginal = previousOriginal
         previousOriginal = nil
@@ -1367,10 +1497,12 @@ final class ReaderViewModel: ObservableObject {
         hasLoadedCurrentChapter = promotedContentResolved
         continuationLoadedIndex = oldIndex
         continuationTitle = oldTitle
+        continuationTitleImageURL = oldTitleImageURL
         continuationContent = oldContent
         isContinuationWindowReady = true
         previousLoadedIndex = nil
         previousTitle = ""
+        previousTitleImageURL = nil
         previousContent = ""
         isPreviousWindowReady = false
         isLoading = false
@@ -1393,7 +1525,9 @@ final class ReaderViewModel: ObservableObject {
         requestedPosition = max(position, 0)
         let keepWindow = prepared.map { prepared in
             scrollChapters.contains {
-                $0.id == index && $0.error == nil && $0.content == prepared.text.body.content && $0.title == prepared.text.body.title
+                $0.id == index && $0.error == nil && $0.content == prepared.text.body.content
+                    && $0.title == prepared.text.body.title
+                    && $0.titleImageURL == prepared.text.original.titleImageURL
             }
         } ?? false
         clearAdjacentChapters(keepingWindow: keepWindow)
@@ -1407,6 +1541,7 @@ final class ReaderViewModel: ObservableObject {
         } else {
             currentOriginal = nil
             title = directory.rows[index].title
+            titleImageURL = chapters[index].imageURL
             content = ""
             diagnostics = []
             loadedFromCache = false
@@ -1420,12 +1555,14 @@ final class ReaderViewModel: ObservableObject {
         previousOriginal = nil
         previousChanges = []
         previousTitle = ""
+        previousTitleImageURL = nil
         previousContent = ""
         isPreviousWindowReady = false
         continuationLoadedIndex = nil
         continuationOriginal = nil
         continuationChanges = []
         continuationTitle = ""
+        continuationTitleImageURL = nil
         continuationContent = ""
         isContinuationWindowReady = false
     }
@@ -1440,13 +1577,14 @@ final class ReaderViewModel: ObservableObject {
         guard chapters.indices.contains(index), canReuseProcessedContent else { return nil }
         let chapter = chapters[index]
         if let prepared = preparedContent(for: chapter)?.text {
-            return .init(id: index, title: prepared.body.title, content: prepared.body.content)
+            return .init(id: index, title: prepared.body.title, titleImageURL: prepared.original.titleImageURL,
+                         content: prepared.body.content)
         }
         guard source == nil else { return nil }
         let generation = chapterLoadGeneration
         let preview = await loadAdjacentChapter(chapter, rules: readingRules)
         guard generation == chapterLoadGeneration, !Task.isCancelled, preview.error == nil, !preview.content.isEmpty else { return nil }
-        return .init(id: index, title: preview.title, content: preview.content)
+        return .init(id: index, title: preview.title, titleImageURL: preview.titleImageURL, content: preview.content)
     }
 
     func navigationIndex(direction: Int) -> Int? {

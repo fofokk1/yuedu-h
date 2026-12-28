@@ -58,7 +58,9 @@ public actor LibraryPassageSearch {
         directories[book.id] = chapters
         let local = LocalBookService.live()
         let url = LocalBookService.resolveLocalFileURL(for: book.bookUrl) ?? URL(string: book.bookUrl)
-        if book.type == 2 || (book.origin == "local" && url.map(LocalBookService.isComicArchive) == true) {
+        if book.isImage
+            || (book.origin == "local" && url.map(LocalBookService.isComicArchive) == true)
+            || (book.origin == "local" && url.map(LocalBookService.isPDF) == true) {
             return
         }
         let epub = try book.origin == "local" && url?.isFileURL == true && url?.pathExtension.lowercased() == "epub"

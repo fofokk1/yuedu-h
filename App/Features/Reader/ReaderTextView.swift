@@ -148,10 +148,14 @@ private final class ReaderLayoutTextView: UITextView {
 struct ReaderTextView: UIViewRepresentable {
     let text: String
     let title: String
+    /// Chapter `title` rule image, laid out between the heading and the body.
+    var titleImageURL: String? = nil
     let previousTitle: String?
+    var previousTitleImageURL: String? = nil
     let previousText: String
     let isPreviousReady: Bool
     let continuationTitle: String?
+    var continuationTitleImageURL: String? = nil
     let continuationText: String
     let isContinuationReady: Bool
     let isVolume: Bool
@@ -244,13 +248,15 @@ struct ReaderTextView: UIViewRepresentable {
         guard !text.isEmpty else { return [] }
         if isScrollMode { return [NSRange(location: 0, length: text.utf16.count)] }
         guard viewport.width > 0, viewport.height > 0 else { return [] }
-        let document = pagedDocument(title: title, text: text, index: chapterIndex, viewport: viewport, volume: isVolume)
+        let document = pagedDocument(title: title, text: text, index: chapterIndex, viewport: viewport,
+                                     volume: isVolume, titleImageURL: titleImageURL)
         return sourcePageRanges(document.pages, inline: document.inline, bodyStart: document.start)
     }
 
     // Previews and speech use the same TextKit 1 view, insets, line padding and
     // heading delegate as the live page. Keep the view alive through drawing.
-    func pagedDocument(title: String, text: String, index: Int, viewport: CGSize, volume: Bool = false)
+    func pagedDocument(title: String, text: String, index: Int, viewport: CGSize, volume: Bool = false,
+                       titleImageURL: String? = nil)
         -> (view: UITextView, pages: [ReaderTextPage], inline: ChapterInlineMedia, start: Int) {
         let view = Self.makeLayoutView()
         view.frame.size = viewport
@@ -258,7 +264,8 @@ struct ReaderTextView: UIViewRepresentable {
         let hasHeading = (titleMode != 2 || volume) && !title.isEmpty
         view.configure(margins: textInsets, spreadGap: spreadGap, headingTopSpacing: hasHeading ? typography.titleTopSpacing : 0)
         let rendered = NSMutableAttributedString(string: "")
-        let body = appendChapter(title: title, text: text, chapterIndex: index, isVolume: volume,
+        let body = appendChapter(title: title, text: text, titleImageURL: titleImageURL,
+                                 chapterIndex: index, isVolume: volume,
                                  to: rendered, typography: typography, width: columnWidth(viewport.width))
         view.textStorage.setAttributedString(rendered)
         view.layoutIfNeeded()
@@ -267,11 +274,16 @@ struct ReaderTextView: UIViewRepresentable {
         return (view, pages, body.inline, body.start)
     }
 
-    private func appendChapter(title: String, text: String, chapterIndex: Int, isVolume: Bool,
+    private func appendChapter(title: String, text: String, titleImageURL: String? = nil,
+                               chapterIndex: Int, isVolume: Bool,
                                to rendered: NSMutableAttributedString, typography: ReaderTypography,
                                width: CGFloat) -> (start: Int, inline: ChapterInlineMedia) {
-        if (titleMode != 2 || isVolume), !title.isEmpty {
+        let displaysTitle = titleMode != 2 || isVolume
+        if displaysTitle, !title.isEmpty {
             rendered.append(NSAttributedString(string: title + "\n", attributes: typography.headingAttributes))
+        }
+        if displaysTitle {
+            appendTitleImage(titleImageURL, chapter: chapterIndex, width: width, to: rendered, typography: typography)
         }
         let start = rendered.length
         let inline = media.document(text, chapter: chapterIndex)
@@ -279,6 +291,16 @@ struct ReaderTextView: UIViewRepresentable {
                                      width: width - CGFloat(paddingLeft + paddingRight + 8), chapter: chapterIndex))
         applyHighlights(to: rendered, chapter: chapterIndex, text: text, bodyStart: start, inline: inline)
         return (start, inline)
+    }
+
+    /// Inserts a decoded chapter `title` rule image after the heading. Pending
+    /// or failed downloads append nothing, so the heading and body stay usable.
+    private func appendTitleImage(_ url: String?, chapter: Int, width: CGFloat,
+                                  to rendered: NSMutableAttributedString, typography: ReaderTypography) {
+        let image = media.titleImage(url, chapter: chapter,
+                                     width: width - CGFloat(paddingLeft + paddingRight + 8),
+                                     attributes: typography.bodyAttributes)
+        if image.length > 0 { rendered.append(image) }
     }
 
     private func sourcePageRanges(_ pages: [ReaderTextPage], inline: ChapterInlineMedia, bodyStart: Int) -> [NSRange] {
@@ -397,7 +419,8 @@ struct ReaderTextView: UIViewRepresentable {
         }
         let adjacentContentKey = adjacentHasher.finalize()
         let displaysTitle = titleMode != 2 || isVolume
-        let styleKey = "\(contentKey)|\(adjacentContentKey)|\(title)|\(isVolume)|\(fontSize)|\(fontPath)|\(fontRevision)|\(letterSpacing)|\(lineSpacing)|\(paragraphSpacing)|\(paragraphIndent)|\(paddingLeft)|\(paddingRight)|\(paddingTop)|\(paddingBottom)|\(headerInset)|\(footerInset)|\(fontWeight)|\(titleMode)|\(titleSize)|\(titleTopSpacing)|\(titleBottomSpacing)|\(underlineMode)|\(isSelectable)|\(fullJustify)|\(effectivePageAnimation)|\(spreadGap ?? -1)|\(foregroundColor.hash)|\(highlightSignature)"
+        let titleImages = "\(titleImageURL ?? "")|\(previousTitleImageURL ?? "")|\(continuationTitleImageURL ?? "")"
+        let styleKey = "\(contentKey)|\(adjacentContentKey)|\(title)|\(titleImages)|\(isVolume)|\(fontSize)|\(fontPath)|\(fontRevision)|\(letterSpacing)|\(lineSpacing)|\(paragraphSpacing)|\(paragraphIndent)|\(paddingLeft)|\(paddingRight)|\(paddingTop)|\(paddingBottom)|\(headerInset)|\(footerInset)|\(fontWeight)|\(titleMode)|\(titleSize)|\(titleTopSpacing)|\(titleBottomSpacing)|\(underlineMode)|\(isSelectable)|\(fullJustify)|\(effectivePageAnimation)|\(spreadGap ?? -1)|\(foregroundColor.hash)|\(highlightSignature)"
         if chapterChanged || context.coordinator.styleKey != styleKey || context.coordinator.mediaRevision != media.revision
             || context.coordinator.needsMediaLayout(in: view) {
             if context.coordinator.shouldDeferRender(in: view) {
@@ -414,6 +437,7 @@ struct ReaderTextView: UIViewRepresentable {
             context.coordinator.mediaRevision = media.revision
             let typography = ReaderTypography(configuration: self)
             let bodyAttributes = typography.bodyAttributes
+            let width = columnWidth(view.bounds.width)
             let rendered = NSMutableAttributedString(string: "")
             context.coordinator.previousBodyStart = nil
             context.coordinator.previousBodyEnd = nil
@@ -422,6 +446,10 @@ struct ReaderTextView: UIViewRepresentable {
             if showsPrevious {
                 if displaysTitle, let previousTitle, !previousTitle.isEmpty {
                     rendered.append(NSAttributedString(string: previousTitle + "\n", attributes: typography.headingAttributes))
+                }
+                if displaysTitle {
+                    appendTitleImage(previousTitleImageURL, chapter: adjacentChapterIndex(-1) ?? chapterIndex,
+                                     width: width, to: rendered, typography: typography)
                 }
                 context.coordinator.previousBodyStart = rendered.length
                 rendered.append(NSAttributedString(
@@ -432,8 +460,8 @@ struct ReaderTextView: UIViewRepresentable {
                 rendered.append(NSAttributedString(string: "\n\n", attributes: bodyAttributes))
             }
             context.coordinator.currentSectionStart = rendered.length
-            let width = columnWidth(view.bounds.width)
-            let body = appendChapter(title: title, text: text, chapterIndex: chapterIndex, isVolume: isVolume,
+            let body = appendChapter(title: title, text: text, titleImageURL: titleImageURL,
+                                     chapterIndex: chapterIndex, isVolume: isVolume,
                                      to: rendered, typography: typography, width: width)
             context.coordinator.renderedColumnWidth = width
             context.coordinator.renderedPrefixLength = body.start
@@ -444,6 +472,10 @@ struct ReaderTextView: UIViewRepresentable {
                 context.coordinator.continuationSectionStart = rendered.length
                 if displaysTitle, let continuationTitle, !continuationTitle.isEmpty {
                     rendered.append(NSAttributedString(string: continuationTitle + "\n", attributes: typography.headingAttributes))
+                }
+                if displaysTitle {
+                    appendTitleImage(continuationTitleImageURL, chapter: adjacentChapterIndex(1) ?? chapterIndex,
+                                     width: width, to: rendered, typography: typography)
                 }
                 context.coordinator.continuationBodyStart = rendered.length
                 rendered.append(NSAttributedString(
@@ -1406,7 +1438,8 @@ struct ReaderTextView: UIViewRepresentable {
                         guard let chapter = await self?.parent.chapterPreview(neighbor), !Task.isCancelled,
                               let self, let view, self.panDirection == direction, let pan = self.pagePan else { return }
                         let layout = self.parent.pagedDocument(title: chapter.title, text: chapter.content,
-                                                               index: chapter.id, viewport: view.bounds.size)
+                                                               index: chapter.id, viewport: view.bounds.size,
+                                                               titleImageURL: chapter.titleImageURL)
                         guard let target = direction > 0 ? layout.pages.first : layout.pages.last else { return }
                         let currentImage = self.pageImage(pages[index], in: view)
                         let image = self.pageImage(target, in: view, manager: layout.view.layoutManager,

@@ -56,7 +56,7 @@ final class SourceSwitchViewModel: ObservableObject {
     }
 
     func availableGroups(in sources: [BookSource]) -> [String] {
-        let audio = book.type == 1 || sources.contains { $0.id == book.origin && $0.bookSourceType == 1 }
+        let audio = book.isAudio || sources.contains { $0.id == book.origin && $0.bookSourceType == 1 }
         var set = Set<String>()
         for source in sources where source.enabled && source.id != book.origin && (source.bookSourceType == 1) == audio {
             for group in source.groups { set.insert(group) }
