@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct AudioChapter: Sendable {
     let title: String
@@ -32,6 +33,7 @@ private struct AudioChapter: Sendable {
 private final class ReaderAudioSession: ObservableObject {
     let reader: ReaderViewModel
     let player = ReaderAudioController()
+    let interaction = SourceInteractionSession()
     private let library: BookLibraryModel
     private let activity: ReadingActivityModel
     @Published private(set) var chapter: AudioChapter?
@@ -45,7 +47,13 @@ private final class ReaderAudioSession: ObservableObject {
     private var savedPosition: Int?
     private var lastSave = Date.distantPast
     private var listeningSince: Date?
+    private var callbackSessionKey: String?
+    private var callbackStartedChapterKey: String?
+    private var callbackLastSavedChapterKey: String?
+    private var callbackSessionEnding = false
     var recordsActivity = true
+
+    var isOnShelf: Bool { library.contains(reader.book) }
 
     init(reader: ReaderViewModel, library: BookLibraryModel, activity: ReadingActivityModel) {
         self.reader = reader
@@ -63,6 +71,7 @@ private final class ReaderAudioSession: ObservableObject {
     func start() {
         guard !active else { return }
         active = true
+        callbackSessionEnding = false
         player.onNextChapter = { [weak self] in self?.move(1) }
         player.onPreviousChapter = { [weak self] in self?.move(-1) }
         player.onRetry = { [weak self] in self?.reload() }
@@ -85,10 +94,28 @@ private final class ReaderAudioSession: ObservableObject {
         load()
     }
 
+    /// Adds a quick-read book before leaving the audio player, matching the
+    /// text reader's exit flow and emitting ADD_BOOK_SHELF after persistence.
+    func addToShelfForExit() async -> Bool {
+        guard let source = reader.onlineSource else { return false }
+        let currentBook = reader.book
+        guard await library.addOrUpdate(currentBook, chapters: reader.chapters),
+              let stored = library.books.first(where: {
+                  $0.bookUrl == currentBook.bookUrl && $0.origin == currentBook.origin
+              }) else {
+            saveError = library.errorMessage ?? "无法加入书架，请稍后重试。"
+            library.clearError()
+            return false
+        }
+        _ = await interaction.fireBookCallback(.addBookShelf, source: source, book: stored)
+        return true
+    }
+
     func stop(onFinish: (@MainActor (ReaderViewModel) -> Void)?) {
         guard active else { return }
         loading?.cancel()
         player.stop()
+        finishSourceCallbacks()
         checkpoint(continuing: false)
         active = false
         reader.stopBackgroundReading()
@@ -111,6 +138,7 @@ private final class ReaderAudioSession: ObservableObject {
     func select(_ index: Int) {
         guard active, !switching, reader.chapters.indices.contains(index),
               !reader.chapters[index].isVolume, !reader.chapters[index].isStandaloneAudioSubtitle else { return }
+        if let current = reader.currentChapter { notifySourceSaveIfNeeded(for: current) }
         player.beginLoading()
         reader.select(index: index)
         position = 0
@@ -132,7 +160,7 @@ private final class ReaderAudioSession: ObservableObject {
             player.fail("目录中没有可播放的音频章节。")
             return
         }
-        loading = Task { [weak self, reader, source = reader.imageSource] in
+        loading = Task { [weak self, reader, source = reader.onlineSource ?? reader.imageSource] in
             do {
                 let report = try await reader.loadAudioChapter(forceRefresh: forceRefresh, clearCache: clearCache)
                 try Task.checkCancellation()
@@ -149,6 +177,7 @@ private final class ReaderAudioSession: ObservableObject {
                 self.chapter = chapter
                 player.load(streams: chapter.streams, book: reader.book, source: source,
                             chapterTitle: chapter.title, savedMilliseconds: position)
+                self.notifySourceStartIfNeeded(for: current)
             } catch {
                 if !Task.isCancelled { self?.player.fail(error.localizedDescription) }
             }
@@ -189,6 +218,7 @@ private final class ReaderAudioSession: ObservableObject {
             await library.saveAudioConfig(config, for: report.book)
         }
         guard active else { return true }
+        if let current = reader.currentChapter { notifySourceSaveIfNeeded(for: current) }
         player.beginLoading()
         reader.applySourceSwitch(report, source: source)
         position = reader.requestedPosition
@@ -232,8 +262,89 @@ private final class ReaderAudioSession: ObservableObject {
         guard let chapter = reader.currentChapter, position != savedPosition else { return }
         savedPosition = position
         lastSave = now
+        notifySourceSaveIfNeeded(for: chapter)
         enqueue { [library, book = reader.book, position] in
             await library.updateProgress(for: book, chapter: chapter, position: position)
+        }
+    }
+
+    // MARK: - Book source callbacks
+
+    private func sourceSessionKey(source: BookSource) -> String {
+        "\(source.id)|\(reader.book.bookUrl)"
+    }
+
+    private func sourceChapterKey(source: BookSource, chapter: BookChapter) -> String {
+        "\(sourceSessionKey(source: source))|\(chapter.url)"
+    }
+
+    private func notifySourceStartIfNeeded(for chapter: BookChapter) {
+        guard !reader.isOfflineCopy, let source = reader.onlineSource, !chapter.isVolume else { return }
+        callbackSessionEnding = false
+        let sessionKey = sourceSessionKey(source: source)
+        if callbackSessionKey != sessionKey {
+            callbackSessionKey = sessionKey
+            callbackStartedChapterKey = nil
+            callbackLastSavedChapterKey = nil
+        }
+        let chapterKey = sourceChapterKey(source: source, chapter: chapter)
+        guard callbackStartedChapterKey != chapterKey else { return }
+        callbackStartedChapterKey = chapterKey
+        fireSourceBookEvent(.startRead, source: source, chapter: chapter)
+    }
+
+    private func notifySourceSaveIfNeeded(for chapter: BookChapter) {
+        guard !callbackSessionEnding, !reader.isOfflineCopy,
+              let source = reader.onlineSource, !chapter.isVolume else { return }
+        let sessionKey = sourceSessionKey(source: source)
+        if callbackSessionKey == nil { callbackSessionKey = sessionKey }
+        guard callbackSessionKey == sessionKey else { return }
+        let chapterKey = sourceChapterKey(source: source, chapter: chapter)
+        guard callbackLastSavedChapterKey != chapterKey else { return }
+        callbackLastSavedChapterKey = chapterKey
+        let millis = String(Int((Date().timeIntervalSince1970 * 1_000).rounded()))
+        fireSourceBookEvent(.saveRead, source: source, chapter: chapter, result: millis)
+    }
+
+    private func finishSourceCallbacks() {
+        callbackSessionEnding = true
+        defer {
+            callbackSessionKey = nil
+            callbackStartedChapterKey = nil
+            callbackLastSavedChapterKey = nil
+        }
+        guard !reader.isOfflineCopy, let source = reader.onlineSource, callbackSessionKey != nil else { return }
+        let chapter = reader.currentChapter
+        let saveNeeded: Bool
+        if let chapter, !chapter.isVolume {
+            saveNeeded = callbackLastSavedChapterKey != sourceChapterKey(source: source, chapter: chapter)
+            if saveNeeded { callbackLastSavedChapterKey = sourceChapterKey(source: source, chapter: chapter) }
+        } else {
+            saveNeeded = false
+        }
+        let currentBook = reader.book
+        let millis = String(Int((Date().timeIntervalSince1970 * 1_000).rounded()))
+        let session = interaction
+        Task { @MainActor in
+            if saveNeeded, let chapter {
+                await session.fireBookCallback(.saveRead, source: source, book: currentBook,
+                                               chapter: chapter, result: millis)
+            }
+            await session.fireBookCallback(.endRead, source: source, book: currentBook, chapter: chapter)
+        }
+    }
+
+    private func fireSourceBookEvent(
+        _ event: BookSourceCallbackEvent,
+        source: BookSource,
+        chapter: BookChapter,
+        result: String? = nil
+    ) {
+        let session = interaction
+        let currentBook = reader.book
+        Task { @MainActor in
+            await session.fireBookCallback(event, source: source, book: currentBook,
+                                           chapter: chapter, result: result)
         }
     }
 
@@ -259,6 +370,7 @@ struct ReaderAudioView: View {
 
     var body: some View {
         AudioPlayerPage(session: session, reader: session.reader, player: session.player)
+            .sourceInteraction(session.interaction, source: session.reader.onlineSource ?? session.reader.imageSource)
             .modifier(ReaderSystemChromeStage(colorScheme: nil, hidesStatusBar: false, hidesHomeIndicator: false))
             .onAppear {
                 session.recordsActivity = recordsActivity
@@ -282,14 +394,16 @@ private struct AudioPlayerPage: View {
     @State private var scrubTime: Double?
     @State private var panel = Panel.cover
     @State private var confirmsClear = false
+    @State private var confirmsExitWithoutShelf = false
 
     private enum Sheet: Identifiable {
-        case chapters, credits, sources(Book)
+        case chapters, credits, sources(Book), login
         var id: String {
             switch self {
             case .chapters: "chapters"
             case .credits: "credits"
             case .sources: "sources"
+            case .login: "login"
             }
         }
     }
@@ -349,11 +463,22 @@ private struct AudioPlayerPage: View {
         .alert("听书设置", isPresented: Binding(get: { session.saveError != nil }, set: { _ in session.saveError = nil })) {
             Button("好") { session.saveError = nil }
         } message: { Text(session.saveError ?? "") }
+        .alert("加入书架？", isPresented: $confirmsExitWithoutShelf) {
+            Button("加入并退出") {
+                Task { @MainActor in
+                    if await session.addToShelfForExit() { dismiss() }
+                }
+            }
+            Button("直接退出", role: .destructive) { dismiss() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将《\(book.name)》加入书架并保存当前收听进度？")
+        }
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            Button { dismiss() } label: {
+            Button { requestExit() } label: {
                 Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44)
             }
             .accessibilityLabel("返回")
@@ -364,8 +489,20 @@ private struct AudioPlayerPage: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity)
             Menu {
+                if let source = reader.onlineSource, !reader.isOfflineCopy {
+                    if source.offersLogin {
+                        Button("登录", systemImage: "person.crop.circle") { sheet = .login }
+                    }
+                    if source.customButton {
+                        Button("定制按钮", systemImage: "star.circle") { fireCustomButtonCallback() }
+                    }
+                    if source.offersLogin || source.customButton {
+                        Divider()
+                    }
+                }
                 Button("换源", systemImage: "arrow.triangle.2.circlepath") { showSources() }
                 Button("刷新本章", systemImage: "arrow.clockwise") { session.reload() }
+                Button("复制播放地址", systemImage: "doc.on.doc") { copyPlayURL() }
                 Button("跳过片头片尾", systemImage: "scissors") { sheet = .credits }
                 Button("清空本章缓存", systemImage: "trash", role: .destructive) { confirmsClear = true }
             } label: {
@@ -379,6 +516,14 @@ private struct AudioPlayerPage: View {
 
     private func showSources() {
         sheet = .sources(session.switchPreview())
+    }
+
+    private func requestExit() {
+        guard !reader.isOfflineCopy, reader.onlineSource != nil, !session.isOnShelf else {
+            dismiss()
+            return
+        }
+        confirmsExitWithoutShelf = true
     }
 
     @ViewBuilder private func sheetContent(_ sheet: Sheet) -> some View {
@@ -406,6 +551,51 @@ private struct AudioPlayerPage: View {
                     $0.closeCredits = end
                 }
             }
+        case .login:
+            if let source = reader.onlineSource {
+                ReadingNavigationStack { SourceLoginView(source: source) }
+            }
+        }
+    }
+
+    // MARK: - Book source callbacks
+
+    /// Android's audio player exposes only a tap on the custom button
+    /// (`CLICK_CUSTOM_BUTTON`); long press is reserved for the text reader.
+    private func fireCustomButtonCallback() {
+        guard !reader.isOfflineCopy, let source = reader.onlineSource else { return }
+        let interaction = session.interaction
+        let book = reader.book
+        let chapter = reader.currentChapter
+        Task { @MainActor in
+            _ = await interaction.shouldProceedAfterButtonCallback(
+                event: .clickCustomButton,
+                source: source,
+                book: book,
+                chapter: chapter
+            )
+        }
+    }
+
+    private func copyPlayURL() {
+        guard let address = player.currentPlaybackURL?.absoluteString,
+              !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let interaction = session.interaction
+        let book = reader.book
+        let chapter = reader.currentChapter
+        let source = reader.isOfflineCopy ? nil : reader.onlineSource
+        Task { @MainActor in
+            if let source {
+                let proceed = await interaction.shouldProceedAfterButtonCallback(
+                    event: .clickCopyPlayUrl,
+                    source: source,
+                    book: book,
+                    chapter: chapter,
+                    result: address
+                )
+                guard proceed else { return }
+            }
+            UIPasteboard.general.string = address
         }
     }
 

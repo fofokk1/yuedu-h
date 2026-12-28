@@ -1,4 +1,12 @@
 import SwiftUI
+import UIKit
+
+/// Navigation payload for the book-info search links (`SearchActivity.start`).
+private struct DetailSearchRequest: Identifiable {
+    let id = UUID()
+    let source: BookSource?
+    let keyword: String
+}
 
 struct BookDetailView: View {
     @EnvironmentObject private var library: BookLibraryModel
@@ -17,6 +25,8 @@ struct BookDetailView: View {
     @State private var openedReader: ReaderViewModel?
     @State private var opening: Task<Void, Never>?
     @State private var saveErrorMessage: String?
+    @StateObject private var interaction = SourceInteractionSession()
+    @State private var detailSearch: DetailSearchRequest?
 
     init(searchBook: SearchBook, source: BookSource) {
         _model = StateObject(wrappedValue: BookDetailViewModel(searchBook: searchBook, source: source))
@@ -53,6 +63,7 @@ struct BookDetailView: View {
             .padding(.bottom, 30)
         }
         .background(ReadingTheme.canvas)
+        .sourceInteraction(interaction, source: model.source)
         .navigationTitle("书籍详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -81,9 +92,13 @@ struct BookDetailView: View {
                     } else if model.source.offersLogin {
                         Button("登录", systemImage: "key.fill") { showsSourceLogin = true }
                     }
-                    ReadingShareLink(item: model.book.bookUrl) {
-                        Label("分享", systemImage: "square.and.arrow.up")
+                    Button("分享", systemImage: "square.and.arrow.up") { shareBook() }
+                    Button("复制书源链接", systemImage: "doc.on.doc") { copyBookURL() }
+                    Button("复制目录链接", systemImage: "list.bullet.rectangle") { copyTocURL() }
+                    if model.source.customButton {
+                        Button("书源定制按钮", systemImage: "star.circle") { fireCustomButton() }
                     }
+                    Button("清除缓存", systemImage: "trash") { clearChapterCache() }
                     Divider()
                     Button("缓存接下来 10 章", systemImage: "arrow.down.circle") { model.cacheNextTen() }
                         .disabled(model.chapters.isEmpty || model.isCaching)
@@ -122,6 +137,14 @@ struct BookDetailView: View {
         .readingNavigationDestination(isPresented: $showsSourceLogin) {
             SourceLoginView(source: model.source)
         }
+        .readingNavigationDestination(isPresented: Binding(
+            get: { detailSearch != nil },
+            set: { if !$0 { detailSearch = nil } }
+        )) {
+            if let request = detailSearch {
+                SearchView(fixedSource: request.source, initialKeyword: request.keyword)
+            }
+        }
         .sheet(item: $editingRemark) { book in BookRemarkEditor(book: book) }
         .onChange(of: shelfBook?.remark) { _ in
             if let shelfBook { model.restoreUserSettings(from: shelfBook) }
@@ -147,9 +170,7 @@ struct BookDetailView: View {
             }
         }
         .confirmationDialog("从书架移除《\(model.book.name)》？", isPresented: $showsRemoveConfirmation) {
-            Button("移出书架", role: .destructive) {
-                Task { await library.remove(bookURL: model.book.bookUrl) }
-            }
+            Button("移出书架", role: .destructive) { removeFromShelf() }
             Button("取消", role: .cancel) { }
         }
         .alert("无法加入书架", isPresented: Binding(
@@ -205,11 +226,54 @@ struct BookDetailView: View {
                     height: 126
                 )
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(model.book.name).font(.title2.weight(.semibold)).lineLimit(3)
+                    Text(model.book.name)
+                        .font(.title2.weight(.semibold))
+                        .lineLimit(3)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            LongPressGesture(minimumDuration: 0.55)
+                                .exclusively(before: TapGesture())
+                                .onEnded { value in
+                                    switch value {
+                                    case .first(true): searchBookName(longPress: true)
+                                    case .second: searchBookName(longPress: false)
+                                    default: break
+                                    }
+                                }
+                        )
                     Text(model.book.author.isEmpty ? "未知作者" : model.book.author)
                         .font(.subheadline).foregroundStyle(.secondary)
-                    if let kind = model.book.kind, !kind.isEmpty {
-                        Text(kind).font(.caption).foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            LongPressGesture(minimumDuration: 0.55)
+                                .exclusively(before: TapGesture())
+                                .onEnded { value in
+                                    switch value {
+                                    case .first(true): searchAuthor(longPress: true)
+                                    case .second: searchAuthor(longPress: false)
+                                    default: break
+                                    }
+                                }
+                        )
+                    if !kindLabels.isEmpty {
+                        HStack(spacing: 10) {
+                            ForEach(kindLabels, id: \.self) { kind in
+                                Text(kind)
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .contentShape(Rectangle())
+                                    .gesture(
+                                        LongPressGesture(minimumDuration: 0.55)
+                                            .exclusively(before: TapGesture())
+                                            .onEnded { value in
+                                                switch value {
+                                                case .first(true): fireLabelLongPress(kind)
+                                                case .second: searchLabel(kind)
+                                                default: break
+                                                }
+                                            }
+                                    )
+                            }
+                        }
                     }
                     Text(model.source.bookSourceName)
                         .font(.caption).foregroundStyle(.secondary)
@@ -291,6 +355,9 @@ struct BookDetailView: View {
         let saved = await library.addOrUpdate(model.book, chapters: model.chapters)
         if saved, let stored = library.books.first(where: { $0.bookUrl == model.book.bookUrl }) {
             model.restoreReadingProgress(from: stored)
+            // Android's `addToBookshelf` emits after the shelf save succeeds.
+            let source = model.source
+            _ = await interaction.fireBookCallback(.addBookShelf, source: source, book: stored)
         } else if !saved {
             saveErrorMessage = library.errorMessage ?? "无法加入书架，请稍后重试。"
             library.clearError()
@@ -369,6 +436,164 @@ struct BookDetailView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Book source callbacks (BookInfoActivity)
+
+    /// Android `Book.getKindList()`: `wordCount` first, then `kind` split on
+    /// comma or newline with blank entries removed.
+    private var kindLabels: [String] {
+        var labels: [String] = []
+        if let wordCount = model.book.wordCount?.trimmingCharacters(in: .whitespacesAndNewlines), !wordCount.isEmpty {
+            labels.append(wordCount)
+        }
+        if let kind = model.book.kind {
+            labels.append(contentsOf: kind
+                .split(whereSeparator: { $0 == "," || $0 == "\n" })
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty })
+        }
+        var seen = Set<String>()
+        return labels.filter { seen.insert($0).inserted }
+    }
+
+    private func shareBook() {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        let payload = Self.sharePayload(for: currentBook)
+        Task { @MainActor in
+            guard await session.shouldProceedAfterButtonCallback(
+                event: .clickShareBook, source: source, book: currentBook, result: payload
+            ) else { return }
+            ReadingShare.present([payload])
+        }
+    }
+
+    /// Android shares `bookUrl#GSON(book)`; the book is Codable with the same
+    /// camelCase field names so the payload stays readable by Legado clients.
+    private static func sharePayload(for book: Book) -> String {
+        guard let data = try? JSONEncoder().encode(book),
+              let json = String(data: data, encoding: .utf8) else { return book.bookUrl }
+        return "\(book.bookUrl)#\(json)"
+    }
+
+    private func copyBookURL() {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        let value = currentBook.bookUrl
+        Task { @MainActor in
+            guard await session.shouldProceedAfterButtonCallback(
+                event: .clickCopyBookUrl, source: source, book: currentBook, result: value
+            ) else { return }
+            UIPasteboard.general.string = value
+        }
+    }
+
+    private func copyTocURL() {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        let value = currentBook.tocUrl
+        Task { @MainActor in
+            guard await session.shouldProceedAfterButtonCallback(
+                event: .clickCopyTocUrl, source: source, book: currentBook, result: value
+            ) else { return }
+            UIPasteboard.general.string = value
+        }
+    }
+
+    private func clearChapterCache() {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        Task { @MainActor in
+            guard await session.shouldProceedAfterButtonCallback(
+                event: .clickClearCache, source: source, book: currentBook
+            ) else { return }
+            await model.clearCache()
+        }
+    }
+
+    private func fireCustomButton() {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        Task { @MainActor in
+            _ = await session.shouldProceedAfterButtonCallback(
+                event: .clickCustomButton, source: source, book: currentBook
+            )
+        }
+    }
+
+    private func searchBookName(longPress: Bool) {
+        let keyword = model.book.name
+        guard !keyword.isEmpty else { return }
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        let event: BookSourceCallbackEvent = longPress ? .longClickBookName : .clickBookName
+        Task { @MainActor in
+            guard await session.shouldProceedAfterButtonCallback(
+                event: event, source: source, book: currentBook, result: keyword
+            ) else { return }
+            // `SearchActivity.start(context, keyword)`: search every source.
+            detailSearch = DetailSearchRequest(source: nil, keyword: keyword)
+        }
+    }
+
+    private func searchAuthor(longPress: Bool) {
+        let keyword = model.book.author
+        guard !keyword.isEmpty else { return }
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        let event: BookSourceCallbackEvent = longPress ? .longClickAuthor : .clickAuthor
+        Task { @MainActor in
+            guard await session.shouldProceedAfterButtonCallback(
+                event: event, source: source, book: currentBook, result: keyword
+            ) else { return }
+            detailSearch = DetailSearchRequest(source: nil, keyword: keyword)
+        }
+    }
+
+    private func searchLabel(_ kind: String) {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        Task { @MainActor in
+            guard await session.shouldProceedAfterButtonCallback(
+                event: .clickBookLabel, source: source, book: currentBook, result: kind
+            ) else { return }
+            // `SearchActivity.start(context, source, kind)`: current source only.
+            detailSearch = DetailSearchRequest(source: source, keyword: kind)
+        }
+    }
+
+    private func fireLabelLongPress(_ kind: String) {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        Task { @MainActor in
+            _ = await session.shouldProceedAfterButtonCallback(
+                event: .longClickBookLabel, source: source, book: currentBook, result: kind
+            )
+        }
+    }
+
+    private func removeFromShelf() {
+        let currentBook = model.book
+        let source = model.source
+        let session = interaction
+        Task { @MainActor in
+            // `DEL_BOOK_SHELF` is fire-and-forget on Android; removal must not
+            // wait for the source script to finish.
+            Task { @MainActor in
+                _ = await session.fireBookCallback(.delBookShelf, source: source, book: currentBook)
+            }
+            await library.remove(bookURL: currentBook.bookUrl)
         }
     }
 }

@@ -430,6 +430,9 @@ final class ReaderViewModel: ObservableObject {
         directory.rows.indices.contains(currentIndex) ? directory.rows[currentIndex].number ?? 0 : 0
     }
     var onlineSourceID: String? { source?.id }
+    /// The real attached source for online reading. Never use `imageSource`
+    /// for source callbacks because it fabricates a placeholder for local books.
+    var onlineSource: BookSource? { source }
     var isAudioBook: Bool {
         guard let source else { return false }
         return source.bookSourceType == 1 || (book.type == 1 && book.origin != "local" && source.id == book.origin)
@@ -1466,6 +1469,27 @@ final class ReaderViewModel: ObservableObject {
             value += 1
         }
         return nil
+    }
+
+    /// Drops the displayed chapter from the shared cache before forcing a
+    /// refetch. The generation bump lets ReaderView's load task re-enter through
+    /// the normal chapter loading pipeline (including position restoration).
+    func discardCurrentChapterCache() async {
+        guard let chapter = currentChapter, !isOfflineCopy else { return }
+        try? await chapterCache.remove(bookURL: book.bookUrl, chapterURL: chapter.url)
+        guard currentChapter?.url == chapter.url else { return }
+        cancelPreload()
+        preparedChapters.removeAll()
+        initialContentStamp = nil
+        pendingSourceContent = nil
+        clearContinuousReading()
+        content = ""
+        diagnostics = []
+        loadedFromCache = false
+        hasLoadedCurrentChapter = false
+        isWaitingForSource = false
+        isLoading = false
+        chapterLoadGeneration &+= 1
     }
 
     @discardableResult

@@ -45,7 +45,7 @@ struct ReaderView: View {
     @State private var castEdit: (offset: Int, resume: Bool, generation: Int)?
     private enum ReaderSheet: String, Identifiable {
         case cast
-        case bookmarks, autoRead, appearance, search, settings, clickActions, editor, purification, aiPurify, cloudProgress
+        case bookmarks, autoRead, appearance, search, settings, clickActions, editor, purification, aiPurify, cloudProgress, sourceLogin
         var id: Self { self }
     }
 
@@ -68,6 +68,13 @@ struct ReaderView: View {
     @State private var pendingSheetTransition: PendingSheetTransition?
     @State private var showsTableOfContents = false
     @State private var readerSessionActive = false
+    @State private var callbackSessionKey: String?
+    @State private var callbackStartedChapterKey: String?
+    @State private var callbackLastSavedChapterKey: String?
+    @State private var callbackSessionEnding = false
+    @State private var pendingPurchaseChapter: BookChapter?
+    @State private var promotesShelfOnExit = false
+    @State private var exitSaveError: String?
     private var palette = ReadingPalettePreference()
     @AppStorage("readerVolumePaging") private var volumePaging = false
     @AppStorage("readerHardwarePaging") private var hardwarePaging = true
@@ -365,7 +372,7 @@ struct ReaderView: View {
             .background { readerLoadingTasks.readerStageBoundary() }
             .background { readerObservers.readerStageBoundary() }
             .background { readerHardwareOverlay }
-            .sourceInteraction(interaction, source: model.imageSource)
+            .sourceInteraction(interaction, source: model.onlineSource ?? model.imageSource)
             .task(id: MediaWindow(source: model.imageSource.id, book: book.id, chapters: mediaChapters)) {
                 guard !model.isOfflineCopy else { return }
                 await inlineImages.prepare(mediaChapters, directory: model.chapters, book: model.book, source: model.imageSource)
@@ -416,6 +423,33 @@ struct ReaderView: View {
                 Button("移除这些书签", role: .destructive) { removeBookmarks(bookmarks) }
                 Button("取消", role: .cancel) {}
             }
+            .alert("购买本章", isPresented: Binding(
+                get: { pendingPurchaseChapter != nil },
+                set: { if !$0 { pendingPurchaseChapter = nil } }
+            ), presenting: pendingPurchaseChapter) { chapter in
+                Button("购买") {
+                    pendingPurchaseChapter = nil
+                    performPayAction(for: chapter)
+                }
+                Button("取消", role: .cancel) { pendingPurchaseChapter = nil }
+            } message: { chapter in
+                Text(chapter.title)
+            }
+            .alert("加入书架？", isPresented: $promotesShelfOnExit) {
+                Button("加入并退出") { addToShelfAndExit() }
+                Button("直接退出", role: .destructive) { dismiss() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将《\(book.name)》加入书架并保存当前阅读进度？")
+            }
+            .alert("无法加入书架", isPresented: Binding(
+                get: { exitSaveError != nil },
+                set: { if !$0 { exitSaveError = nil } }
+            )) {
+                Button("好", role: .cancel) { exitSaveError = nil }
+            } message: {
+                Text(exitSaveError ?? "")
+            }
             .alert("朗读失败", isPresented: Binding(
                 get: {
                     speech.errorMessage != nil && activeSheet == nil && selectionSheet == nil && !showsTableOfContents &&
@@ -450,6 +484,10 @@ struct ReaderView: View {
             )
         case .clickActions: clickActionSettings
         case .editor: contentEditor
+        case .sourceLogin:
+            if let source = model.onlineSource {
+                ReadingNavigationStack { SourceLoginView(source: source) }
+            }
         }
     }
 
@@ -546,9 +584,40 @@ struct ReaderView: View {
         }
     }
 
+    /// Android prompts before closing a remote book that was only opened for
+    /// a quick read. Keep the prompt in an explicit exit path so transient
+    /// navigation hides and sheet presentations never trigger it.
+    private func requestReaderExit() {
+        guard !model.isOfflineCopy, model.onlineSource != nil, !library.contains(book) else {
+            dismiss()
+            return
+        }
+        promotesShelfOnExit = true
+    }
+
+    private func addToShelfAndExit() {
+        guard let source = model.onlineSource else { dismiss(); return }
+        let currentBook = book
+        let chapters = model.chapters
+        let session = interaction
+        Task { @MainActor in
+            if await library.addOrUpdate(currentBook, chapters: chapters),
+               let stored = library.books.first(where: {
+                   $0.bookUrl == currentBook.bookUrl && $0.origin == currentBook.origin
+               }) {
+                _ = await session.fireBookCallback(.addBookShelf, source: source, book: stored)
+                dismiss()
+            } else {
+                exitSaveError = library.errorMessage ?? "无法加入书架，请稍后重试。"
+                library.clearError()
+            }
+        }
+    }
+
     private func endReaderSessionIfNeeded() {
         guard !showsTableOfContents else { return }
         textSelection = nil
+        finishSourceCallbackSession()
         checkCloudOnExit()
         readerSessionActive = false
         let keepBackgroundListening = isListeningCurrentBook && !model.hasImageContent
@@ -683,6 +752,9 @@ struct ReaderView: View {
         if needsInitialPosition { readerPosition = model.requestedPosition }
         await model.load(rules: model.usesReplaceRules ? replaceRules.rules : [])
         guard !Task.isCancelled, generation == model.chapterLoadGeneration else { return }
+        if model.hasLoadedCurrentChapter, model.currentChapterError == nil {
+            notifySourceStartIfNeeded()
+        }
         var preciseSpeechStart: Int?
         if let anchor = pendingEPUBAnchor {
             let content = model.content
@@ -1827,7 +1899,7 @@ struct ReaderView: View {
                 isNight: isNightChrome,
                 isEInk: isEInkChrome
             ) {
-                dismiss()
+                requestReaderExit()
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1855,6 +1927,9 @@ struct ReaderView: View {
             .accessibilityElement(children: .combine)
 
             HStack(spacing: 2) {
+                if model.onlineSource?.customButton == true, !model.isOfflineCopy {
+                    sourceCustomButton
+                }
                 let bookmarks = currentBookmarks
                 let bookmarkSaved = !bookmarks.isEmpty
                 ReaderChromeCircleButton(
@@ -1903,6 +1978,23 @@ struct ReaderView: View {
 
     private var readerMoreMenu: some View {
         Menu {
+            if let source = model.onlineSource, !model.isOfflineCopy {
+                if source.offersLogin {
+                    Button("登录", systemImage: "person.crop.circle") {
+                        showsReaderMenu = false
+                        activeSheet = .sourceLogin
+                    }
+                }
+                if canPurchaseCurrentChapter {
+                    Button("购买本章", systemImage: "cart") {
+                        showsReaderMenu = false
+                        pendingPurchaseChapter = model.currentChapter
+                    }
+                }
+                if source.offersLogin || canPurchaseCurrentChapter {
+                    Divider()
+                }
+            }
             if model.commentsTarget(at: model.currentIndex) != nil {
                 Button("本章评论", systemImage: "text.bubble") {
                     openChapterComments(at: model.currentIndex)
@@ -4248,8 +4340,166 @@ struct ReaderView: View {
         }
     }
 
+    private var canPurchaseCurrentChapter: Bool {
+        guard let source = model.onlineSource, let chapter = model.currentChapter, !model.isOfflineCopy else { return false }
+        let hasLogin = source.loginUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let hasPayAction = (source.ruleContent?.payAction ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        return hasLogin && hasPayAction && chapter.isVip && !chapter.isPay
+    }
+
+    /// Reader sources distinguish a tap from a long press. A SwiftUI Button
+    /// cannot reliably report both, so use an exclusive gesture pair.
+    private var sourceCustomButton: some View {
+        ReaderChromeCircleIcon(
+            systemName: "star.circle",
+            isNight: isNightChrome,
+            isEInk: isEInkChrome,
+            diameter: 34,
+            iconSize: 14
+        )
+        .contentShape(Rectangle())
+        .gesture(
+            LongPressGesture(minimumDuration: 0.55)
+                .exclusively(before: TapGesture())
+                .onEnded { value in
+                    switch value {
+                    case .first(true):
+                        fireCustomButtonCallback(longPress: true)
+                    case .second:
+                        fireCustomButtonCallback(longPress: false)
+                    default:
+                        break
+                    }
+                }
+        )
+        .accessibilityElement()
+        .accessibilityLabel("书源定制按钮")
+        .accessibilityHint("轻点执行定制操作，长按执行长按操作")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { fireCustomButtonCallback(longPress: false) }
+        .accessibilityAction(named: "长按") { fireCustomButtonCallback(longPress: true) }
+    }
+
+    private func fireCustomButtonCallback(longPress: Bool) {
+        guard !model.isOfflineCopy, let source = model.onlineSource, let chapter = model.currentChapter else { return }
+        let event: BookSourceCallbackEvent = longPress ? .longClickCustomButton : .clickCustomButton
+        let currentBook = book
+        let session = interaction
+        Task { @MainActor in
+            _ = await session.shouldProceedAfterButtonCallback(
+                event: event,
+                source: source,
+                book: currentBook,
+                chapter: chapter
+            )
+        }
+    }
+
+    private func performPayAction(for chapter: BookChapter) {
+        guard !model.isOfflineCopy, let source = model.onlineSource else { return }
+        let currentBook = book
+        let session = interaction
+        Task { @MainActor in
+            switch await session.payAction(source: source, book: currentBook, chapter: chapter) {
+            case .openURL(let address):
+                session.openBrowser(address, title: "购买章节")
+            case .refreshContent:
+                await model.discardCurrentChapterCache()
+            case .none, .failed:
+                break
+            }
+        }
+    }
+
+    private func sourceCallbackSessionKey(source: BookSource) -> String {
+        "\(source.id)|\(book.bookUrl)"
+    }
+
+    private func sourceCallbackChapterKey(source: BookSource, chapter: BookChapter) -> String {
+        "\(sourceCallbackSessionKey(source: source))|\(chapter.url)"
+    }
+
+    private func fireSourceBookEvent(
+        _ event: BookSourceCallbackEvent,
+        source: BookSource,
+        book: Book,
+        chapter: BookChapter?,
+        result: String? = nil
+    ) {
+        let session = interaction
+        Task { @MainActor in
+            await session.fireBookCallback(event, source: source, book: book, chapter: chapter, result: result)
+        }
+    }
+
+    /// Android emits START_READ every time a chapter finishes entering the
+    /// reader, once for that chapter identity. This also avoids duplicate
+    /// events from SwiftUI redraws and task re-entry.
+    private func notifySourceStartIfNeeded() {
+        guard !model.isOfflineCopy, let source = model.onlineSource,
+              let chapter = model.currentChapter, !chapter.isVolume else { return }
+        callbackSessionEnding = false
+        let sessionKey = sourceCallbackSessionKey(source: source)
+        if callbackSessionKey != sessionKey {
+            callbackSessionKey = sessionKey
+            callbackStartedChapterKey = nil
+            callbackLastSavedChapterKey = nil
+        }
+        let chapterKey = sourceCallbackChapterKey(source: source, chapter: chapter)
+        guard callbackStartedChapterKey != chapterKey else { return }
+        callbackStartedChapterKey = chapterKey
+        fireSourceBookEvent(.startRead, source: source, book: book, chapter: chapter)
+    }
+
+    /// SAVE_READ is a progress checkpoint, not a page-turn notification.
+    /// One checkpoint per chapter per reading session matches Android's
+    /// chapter-change save while avoiding a burst of requests on page turns.
+    private func notifySourceSaveIfNeeded(for chapter: BookChapter) {
+        guard !callbackSessionEnding, !model.isOfflineCopy,
+              let source = model.onlineSource, !chapter.isVolume else { return }
+        let sessionKey = sourceCallbackSessionKey(source: source)
+        if callbackSessionKey == nil { callbackSessionKey = sessionKey }
+        let chapterKey = sourceCallbackChapterKey(source: source, chapter: chapter)
+        guard callbackLastSavedChapterKey != chapterKey else { return }
+        callbackLastSavedChapterKey = chapterKey
+        let millis = String(Int((Date().timeIntervalSince1970 * 1_000).rounded()))
+        fireSourceBookEvent(.saveRead, source: source, book: book, chapter: chapter, result: millis)
+    }
+
+    /// Called only when the reader is genuinely leaving, not when the table of
+    /// contents cover temporarily hides it. SAVE and END run in order.
+    private func finishSourceCallbackSession() {
+        callbackSessionEnding = true
+        defer {
+            callbackSessionKey = nil
+            callbackStartedChapterKey = nil
+            callbackLastSavedChapterKey = nil
+        }
+        guard !model.isOfflineCopy, let source = model.onlineSource, callbackSessionKey != nil else { return }
+        let chapter = model.chapterForProgress ?? model.currentChapter
+        let saveNeeded: Bool
+        if let chapter, !chapter.isVolume {
+            saveNeeded = callbackLastSavedChapterKey != sourceCallbackChapterKey(source: source, chapter: chapter)
+            if saveNeeded { callbackLastSavedChapterKey = sourceCallbackChapterKey(source: source, chapter: chapter) }
+        } else {
+            saveNeeded = false
+        }
+        let currentBook = book
+        let millis = String(Int((Date().timeIntervalSince1970 * 1_000).rounded()))
+        let session = interaction
+        Task { @MainActor in
+            if saveNeeded {
+                await session.fireBookCallback(.saveRead, source: source, book: currentBook,
+                                               chapter: chapter, result: millis)
+            }
+            await session.fireBookCallback(.endRead, source: source, book: currentBook, chapter: chapter)
+        }
+    }
+
     private func saveProgress(immediate: Bool = false, at boundary: Int? = nil) {
         guard let chapter = model.chapterForProgress else { return }
+        if immediate { notifySourceSaveIfNeeded(for: chapter) }
         let position = boundary ?? readerPosition
         let currentBook = book
         progressSaveGeneration &+= 1

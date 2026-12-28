@@ -61,6 +61,16 @@ final class ReaderAudioController: ObservableObject {
     @Published private(set) var sleepTimer = AudioSleepTimer.off
     @Published private(set) var sleepRemaining = 0
 
+    /// The URL of the item currently owned by the player. Multi-part chapters
+    /// can advance between queue items, so this is more accurate than the
+    /// chapter's first stream when the source asks to copy the play URL.
+    var currentPlaybackURL: URL? {
+        if let item = player?.currentItem, let index = index(of: item), assets.indices.contains(index) {
+            return assets[index].url
+        }
+        return assets.first?.url
+    }
+
     var onNextChapter: (() -> Void)?
     var onPreviousChapter: (() -> Void)?
     var onChapterFinished: (() -> Void)?

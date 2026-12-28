@@ -154,6 +154,97 @@ final class SourceInteractionSession: ObservableObject, SourceScriptInteraction 
         modal = nil
     }
 
+    // MARK: - Book source callbacks
+
+    /// Presents a callback or purchase URL in the in-app script browser so the
+    /// page shares the same cookie/session lifecycle as other source actions.
+    @discardableResult
+    func openBrowser(_ address: String, title: String = "提示") -> Bool {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let source, !trimmed.isEmpty,
+              let url = Self.destination(trimmed, relativeTo: source.bookSourceUrl) else {
+            presentMessage("无法打开链接：\(trimmed)")
+            return false
+        }
+        guard modal == nil else { return false }
+        modal = .browser(Page(url: url, title: title, source: source))
+        return true
+    }
+
+    /// Runs `callBackJs` as a button gate. A falsy result or an absent/disabled
+    /// callback keeps the normal action; a truthy result consumes it. Script
+    /// failures block the action and surface a non-blocking diagnostic, matching
+    /// Android's `SourceCallBack.gateButton`.
+    func shouldProceedAfterButtonCallback(
+        event: BookSourceCallbackEvent,
+        source: BookSource,
+        book: Book,
+        chapter: BookChapter? = nil,
+        result: String? = nil
+    ) async -> Bool {
+        activateCallbackSource(source)
+        let gate = await callbackService.gateButton(
+            event: event,
+            source: source,
+            book: book,
+            chapter: chapter,
+            result: result
+        )
+        if let error = gate.errorMessage { presentMessage(error) }
+        return gate.shouldProceed
+    }
+
+    /// Fire-and-forget reading/shelf lifecycle event (`startRead`, `saveRead`,
+    /// `endRead`, `addBookShelf`, ...). Callers normally launch this in a Task
+    /// so network work never blocks navigation or persistence.
+    @discardableResult
+    func fireBookCallback(
+        _ event: BookSourceCallbackEvent,
+        source: BookSource,
+        book: Book,
+        chapter: BookChapter? = nil,
+        result: String? = nil
+    ) async -> BookSourceCallbackExecution {
+        activateCallbackSource(source)
+        return await callbackService.fireBookEvent(event, source: source, book: book, chapter: chapter, result: result)
+    }
+
+    /// Fire-and-forget source refresh event. Unlike book events, Android's
+    /// `callBackSource` does not require the `eventListener` flag.
+    @discardableResult
+    func fireSourceCallback(_ event: BookSourceCallbackEvent, source: BookSource) async -> BookSourceCallbackExecution {
+        activateCallbackSource(source)
+        return await callbackService.fireSourceEvent(event, source: source)
+    }
+
+    /// Evaluates `ruleContent.payAction` with the same variables as Android's
+    /// reader purchase flow.
+    func payAction(
+        source: BookSource,
+        book: Book,
+        chapter: BookChapter
+    ) async -> BookSourcePayActionOutcome {
+        activateCallbackSource(source)
+        let outcome = await callbackService.payAction(source: source, book: book, chapter: chapter)
+        if case .failed(let message) = outcome { presentMessage(message) }
+        return outcome
+    }
+
+    private var callbackService: BookSourceCallbackService {
+        BookSourceCallbackService(evaluator: evaluator)
+    }
+
+    private func activateCallbackSource(_ source: BookSource) {
+        if self.source?.id != source.id || self.source?.bookSourceUrl != source.bookSourceUrl {
+            self.source = source
+        }
+    }
+
+    private func presentMessage(_ message: String) {
+        self.message = message
+        messageToken = UUID()
+    }
+
     fileprivate func close() {
         let completedBrowser = browserTicket
         let browserResult = pageResult

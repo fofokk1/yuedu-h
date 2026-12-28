@@ -102,11 +102,17 @@ struct ReadingShareLink<Label: View>: View {
     }
 
     var body: some View {
-        Button { presentShareSheet() } label: { label }
+        Button { ReadingShare.present(items) } label: { label }
     }
+}
 
-    private func presentShareSheet() {
-        guard var presenter = UIApplication.shared.connectedScenes
+/// Presents the system share sheet after an asynchronous source callback gate.
+/// `ReadingShareLink` cannot await scripts, so views call this directly once
+/// the gate reports that the normal share action should continue.
+enum ReadingShare {
+    @MainActor
+    static func present(_ items: [Any]) {
+        guard !items.isEmpty, var presenter = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .filter({ $0.activationState == .foregroundActive })
             .flatMap(\.windows)

@@ -268,6 +268,14 @@ final class BookDetailViewModel: ObservableObject {
         cacheTotal = 0
     }
 
+    /// Clears every cached chapter of this book (Android
+    /// `BookInfoViewModel.clearCache`). In-flight caching is cancelled first so
+    /// a finishing download cannot repopulate the cache immediately.
+    func clearCache() async {
+        cancelCaching()
+        await contentCoordinator.invalidate(bookURL: book.bookUrl)
+    }
+
     func applySourceSwitch(_ report: BookSourceSwitchReport, source: BookSource) {
         loadGeneration &+= 1
         switchedShelfURL = nil

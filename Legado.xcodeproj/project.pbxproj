@@ -107,6 +107,7 @@
 		AD1100000000000000000003 /* AudioBookModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1200000000000000000003 /* AudioBookModels.swift */; };
 		C10000000000000000000013 /* BookRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000013 /* BookRepository.swift */; };
 		C10000000000000000000014 /* JavaScriptRuleEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000014 /* JavaScriptRuleEvaluator.swift */; };
+		C1000000000000000000002F /* BookSourceCallbackService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000002F /* BookSourceCallbackService.swift */; };
 		C10000000000000000000015 /* ExploreKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000015 /* ExploreKind.swift */; };
 		C10000000000000000000016 /* BookExploreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000016 /* BookExploreService.swift */; };
 		DBC4F40E032A4B65BF72D79D /* PixivDiscoveryWebsite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8965C4AB18CA40D1991F136B /* PixivDiscoveryWebsite.swift */; };
@@ -313,6 +314,7 @@
 		AD1200000000000000000003 /* AudioBookModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioBookModels.swift; sourceTree = "<group>"; };
 		C20000000000000000000013 /* BookRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookRepository.swift; sourceTree = "<group>"; };
 		C20000000000000000000014 /* JavaScriptRuleEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JavaScriptRuleEvaluator.swift; sourceTree = "<group>"; };
+		C2000000000000000000002F /* BookSourceCallbackService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookSourceCallbackService.swift; sourceTree = "<group>"; };
 		C20000000000000000000015 /* ExploreKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreKind.swift; sourceTree = "<group>"; };
 		C20000000000000000000016 /* BookExploreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookExploreService.swift; sourceTree = "<group>"; };
 		8965C4AB18CA40D1991F136B /* PixivDiscoveryWebsite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixivDiscoveryWebsite.swift; sourceTree = "<group>"; };
@@ -681,6 +683,7 @@
 				C2000000000000000000000D /* RuleEngine.swift */,
 				C20000000000000000000011 /* HTMLRuleEvaluator.swift */,
 				C20000000000000000000014 /* JavaScriptRuleEvaluator.swift */,
+				C2000000000000000000002F /* BookSourceCallbackService.swift */,
 			);
 			path = RuleEngine;
 			sourceTree = "<group>";
@@ -1132,6 +1135,7 @@
 				AD1100000000000000000003 /* AudioBookModels.swift in Sources */,
 				C10000000000000000000013 /* BookRepository.swift in Sources */,
 				C10000000000000000000014 /* JavaScriptRuleEvaluator.swift in Sources */,
+				C1000000000000000000002F /* BookSourceCallbackService.swift in Sources */,
 				C10000000000000000000015 /* ExploreKind.swift in Sources */,
 				C10000000000000000000016 /* BookExploreService.swift in Sources */,
 				DBC4F40E032A4B65BF72D79D /* PixivDiscoveryWebsite.swift in Sources */,

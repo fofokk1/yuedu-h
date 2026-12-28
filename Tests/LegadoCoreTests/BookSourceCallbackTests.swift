@@ -107,11 +107,11 @@ struct BookSourceCallbackTests {
         let chapter = makeChapter()
         var source = makeSource(callback: "true")
         source.ruleContent?.payAction = """
-            baseUrl + '|' + title + '|' + (result === null) + '|' + (src === null) + '|' + chapter.getTitle() + '|' + book.getName()
+            'https://pay.invalid/' + baseUrl + '|' + title + '|' + (result === null) + '|' + (src === null) + '|' + chapter.getTitle() + '|' + book.getName()
             """
         let service = BookSourceCallbackService()
         let url = await service.payAction(source: source, book: book, chapter: chapter)
-        #expect(url == .openURL("/chapter/9|第九章|true|true|第九章|测试书"))
+        #expect(url == .openURL("https://pay.invalid//chapter/9|第九章|true|true|第九章|测试书"))
 
         source.ruleContent?.payAction = "'HTTPS://pay.invalid/chapter?id=9'"
         #expect(await service.payAction(source: source, book: book, chapter: chapter) == .openURL("HTTPS://pay.invalid/chapter?id=9"))
