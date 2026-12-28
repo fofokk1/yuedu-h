@@ -460,7 +460,8 @@ public struct BookSearchService: Sendable {
                     diagnostics: [RuleDiagnostic],
                     variables: [String: String],
                     finalURL: URL,
-                    isHTML: Bool
+                    isHTML: Bool,
+                    body: String?
                 )
             }
 
@@ -548,7 +549,11 @@ public struct BookSearchService: Sendable {
                     diagnostics: diagnostics,
                     variables: listEvaluation.variables,
                     finalURL: response.finalURL,
-                    isHTML: root == nil
+                    isHTML: root == nil,
+                    // Only small bodies are usable as the Book/SearchBook detail
+                    // cache anyway; drop larger pages here so they are released
+                    // before per-item rule evaluation.
+                    body: body.utf8.count <= NetworkBookService.maximumCachedPageBytes ? body : nil
                 )
             }()
 
@@ -557,15 +562,18 @@ public struct BookSearchService: Sendable {
             let listVariables: [String: String]
             let finalURL: URL
             let isHTML: Bool
+            let pageBody: String?
             switch stage {
             case .detail(let outcome):
                 return outcome
-            case .items(let stageItems, let stageDiagnostics, let stageVariables, let stageURL, let stageIsHTML):
+            case .items(let stageItems, let stageDiagnostics, let stageVariables, let stageURL, let stageIsHTML,
+                        let stageBody):
                 items = stageItems
                 diagnostics = stageDiagnostics
                 listVariables = stageVariables
                 finalURL = stageURL
                 isHTML = stageIsHTML
+                pageBody = stageBody
             }
 
             var books: [SearchBook] = []
@@ -622,6 +630,10 @@ public struct BookSearchService: Sendable {
                             book.latestChapterTitle = fields.lastChapter
                             book.originOrder = source.customOrder
                             book.variables = fields.variables
+                            // A result pointing at the search page itself was parsed
+                            // from that page; keep the body so opening it skips a
+                            // second request (Legado: baseUrl == searchBook.bookUrl).
+                            if let pageBody, book.bookURL == baseURLString { book.infoHtml = pageBody }
                             parsed.append(book)
                         }
                         return (parsed, itemDiagnostics)

@@ -7,6 +7,8 @@ private actor PreUpdateTransport: HTTPTransport {
     let delayedPath: String?
     private var paths: [String] = []
     private var wasCancelled = false
+    private var requestWaiter: CheckedContinuation<Void, Never>?
+    private var cancellationWaiter: CheckedContinuation<Void, Never>?
 
     init(pages: [String: String], delayedPath: String? = nil) {
         self.pages = pages
@@ -16,9 +18,21 @@ private actor PreUpdateTransport: HTTPTransport {
     func data(for request: URLRequest) async throws -> HTTPResponse {
         let url = try #require(request.url)
         paths.append(url.path)
+        // Wake a waiting test immediately instead of making it poll on a timer.
+        if let requestWaiter {
+            self.requestWaiter = nil
+            requestWaiter.resume()
+        }
         if url.path == delayedPath {
             do { try await Task.sleep(nanoseconds: 30_000_000_000) }
-            catch { wasCancelled = true; throw error }
+            catch {
+                wasCancelled = true
+                if let cancellationWaiter {
+                    self.cancellationWaiter = nil
+                    cancellationWaiter.resume()
+                }
+                throw error
+            }
         }
         let body = try #require(pages[url.path], "Unexpected request: \(url)")
         return .init(data: Data(body.utf8), statusCode: 200, headers: [:], finalURL: url)
@@ -26,12 +40,21 @@ private actor PreUpdateTransport: HTTPTransport {
 
     func requestedPaths() -> [String] { paths }
     func cancelled() -> Bool { wasCancelled }
-    func waitForRequest() async -> Bool {
-        for _ in 0..<1_000 {
-            if !paths.isEmpty { return true }
-            try? await Task.sleep(nanoseconds: 1_000_000)
+
+    /// Suspends until the transport has received its first request.
+    func waitForRequest() async {
+        if !paths.isEmpty { return }
+        await withCheckedContinuation { continuation in
+            if paths.isEmpty { requestWaiter = continuation } else { continuation.resume() }
         }
-        return false
+    }
+
+    /// Suspends until the delayed request has actually observed cancellation.
+    func waitForCancellation() async {
+        if wasCancelled { return }
+        await withCheckedContinuation { continuation in
+            if wasCancelled { continuation.resume() } else { cancellationWaiter = continuation }
+        }
     }
 }
 
@@ -193,18 +216,18 @@ struct BookPreUpdateTests {
         #expect(await transport.requestedPaths().isEmpty)
     }
 
-    @Test func cancellationInterruptsNativeRefreshWithoutPublishingItsResult() async {
+    @Test(.timeLimit(.minutes(1))) func cancellationInterruptsNativeRefreshWithoutPublishingItsResult() async {
         let source = source(script: "java.refreshTocUrl();")
         let book = book()
         let transport = PreUpdateTransport(pages: ["/book": "<a class='toc' href='/new-toc'>目录</a>"], delayedPath: "/book")
         let service = NetworkBookService(transport: transport)
         let task = Task { await service.prepareUpdate(book: book, source: source) }
-        #expect(await transport.waitForRequest())
+        await transport.waitForRequest()
         task.cancel()
         let result = await task.value
         #expect(result.book == book)
         #expect(result.diagnostics.contains { $0.code == "toc.cancelled" })
-        for _ in 0..<100 where !(await transport.cancelled()) { await Task.yield() }
+        await transport.waitForCancellation()
         #expect(await transport.cancelled())
     }
 

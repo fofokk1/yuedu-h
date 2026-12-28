@@ -20,8 +20,26 @@ public struct SearchBook: Codable, Hashable, Identifiable, Sendable {
     public var respondTime: Int
     public var origins: Set<String>
     public var variables: [String: String]
+    /// Response body this search result was parsed from. Legado keeps it on the
+    /// search result (`@Ignore`) so adding the book can reuse the page instead of
+    /// requesting the detail URL again. Transient: never encoded or persisted.
+    public var infoHtml: String?
+    /// TOC page body carried over from a detail parse that ran on the book's
+    /// own page (`Book.toSearchBook()`). Transient like `infoHtml`; only valid
+    /// when `tocURL == bookURL`.
+    public var tocHtml: String?
 
     public var id: String { bookURL }
+
+    /// Legado's `SearchBook.equals` compares `bookUrl` only.
+    public static func == (lhs: SearchBook, rhs: SearchBook) -> Bool {
+        lhs.bookURL == rhs.bookURL
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(bookURL)
+    }
+
     public var variable: String? {
         get {
             guard !variables.isEmpty, let data = try? JSONEncoder().encode(variables) else { return nil }
@@ -55,6 +73,8 @@ public struct SearchBook: Codable, Hashable, Identifiable, Sendable {
         respondTime = -1
         origins = [origin]
         variables = [:]
+        infoHtml = nil
+        tocHtml = nil
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -87,6 +107,8 @@ public struct SearchBook: Codable, Hashable, Identifiable, Sendable {
         variables = rawVariable.flatMap { raw in
             try? JSONDecoder().decode([String: String].self, from: Data(raw.utf8))
         } ?? [:]
+        infoHtml = nil
+        tocHtml = nil
     }
 
     public func encode(to encoder: Encoder) throws {

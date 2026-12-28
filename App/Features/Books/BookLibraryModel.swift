@@ -456,10 +456,9 @@ final class BookLibraryModel: ObservableObject {
         if chapters.isEmpty {
             succeeded = await persist(updated)
         } else {
-            let snapshot = updated
             let bookURL = book.bookUrl
-            succeeded = await persist(snapshot) { [repository, chapterRepository] in
-                try await Self.writeBooksAndChapters(snapshot, chapters: chapters, bookURL: bookURL,
+            succeeded = await persist(updated) { [repository, chapterRepository] saved in
+                try await Self.writeBooksAndChapters(saved, chapters: chapters, bookURL: bookURL,
                                                      repository: repository, chapterRepository: chapterRepository)
             }
         }
@@ -519,9 +518,8 @@ final class BookLibraryModel: ObservableObject {
             updated[index] = report.book
             updated[index].customCoverUrl = customCover
             updated[index].remark = books[index].remark
-            let snapshot = updated
-            let succeeded = await persist(snapshot) {
-                try await Self.writeBooksAndChapters(snapshot, chapters: report.chapters, bookURL: report.book.bookUrl,
+            let succeeded = await persist(updated) { saved in
+                try await Self.writeBooksAndChapters(saved, chapters: report.chapters, bookURL: report.book.bookUrl,
                                                      repository: repository, chapterRepository: chapterRepository)
             }
             if succeeded, isCheckingUpdates { discardedUpdateURLs.formUnion([oldBookURL, report.book.bookUrl]) }
@@ -779,13 +777,12 @@ final class BookLibraryModel: ObservableObject {
             updated[index] = merger.merge(book: prepared, oldChapters: oldChapters, newChapters: report.chapters,
                                            now: report.book.lastCheckTime).book
             let replacement = updated[index]
-            let snapshot = updated
-            let succeeded = await persist(snapshot) {
+            let succeeded = await persist(updated) { saved in
                 if requestedBook.bookUrl != replacement.bookUrl {
                     try await chapterCache.copyContents(from: requestedBook, chapters: oldChapters,
                                                         to: replacement, chapters: report.chapters)
                 }
-                try await Self.writeBooksAndChapters(snapshot, chapters: report.chapters, bookURL: replacement.bookUrl,
+                try await Self.writeBooksAndChapters(saved, chapters: report.chapters, bookURL: replacement.bookUrl,
                                                      repository: repository, chapterRepository: chapterRepository)
             }
             if succeeded, !Task.isCancelled, report.refreshed, report.addedChapterCount > 0, let source {
@@ -1150,9 +1147,8 @@ final class BookLibraryModel: ObservableObject {
                 try Task.checkCancellation()
                 var updated = books
                 updated[index] = report.book
-                let snapshot = updated
-                let succeeded = await persist(snapshot) {
-                    try await Self.writeBooksAndChapters(snapshot, chapters: report.chapters, bookURL: bookURL,
+                let succeeded = await persist(updated) { saved in
+                    try await Self.writeBooksAndChapters(saved, chapters: report.chapters, bookURL: bookURL,
                                                          repository: repository, chapterRepository: chapterRepository)
                 }
                 if succeeded {
@@ -1258,27 +1254,44 @@ final class BookLibraryModel: ObservableObject {
 
     func reportError(_ error: Error) { errorMessage = error.localizedDescription }
 
+    /// infoHtml/tocHtml are transient parse caches (Legado's @Ignore fields).
+    /// Shelf records must never keep them: stale HTML would be reused by the
+    /// next shelf refresh, and large bodies would sit in memory indefinitely.
+    /// `persist` hands the cleaned snapshot to its `write` closure so explicit
+    /// multi-file commits (chapters, source switches, update merges) cannot
+    /// bypass the cleanup.
+    private static func strippingTransientPageCaches(_ book: Book) -> Book {
+        guard book.infoHtml != nil || book.tocHtml != nil || book.tocHtmlBaseURL != nil else { return book }
+        var stripped = book
+        stripped.infoHtml = nil
+        stripped.tocHtml = nil
+        stripped.tocHtmlBaseURL = nil
+        return stripped
+    }
+
     @discardableResult
-    private func persist(_ updated: [Book], progressBook: Book? = nil, write: (@Sendable () async throws -> Void)? = nil) async -> Bool {
+    private func persist(_ updated: [Book], progressBook: Book? = nil, write: (@Sendable ([Book]) async throws -> Void)? = nil) async -> Bool {
+        let cleaned = updated.map(Self.strippingTransientPageCaches)
+        let cleanedProgressBook = progressBook.map(Self.strippingTransientPageCaches)
         // Publish before suspending so the next mutation sees the latest
         // shelf. Serialize disk writes to keep their order identical to it.
-        books = updated
+        books = cleaned
         bookSaveGeneration &+= 1
         let generation = bookSaveGeneration
         let previousSave = bookSaveTask
         let save = Task { @MainActor [weak self, repository] in
             let previousSucceeded = await previousSave?.value ?? true
             do {
-                if let write { try await write() }
-                else if let progressBook, previousSucceeded { try await repository.saveProgress(progressBook, in: updated) }
-                else { try await repository.save(updated) }
-                self?.persistedBooks = updated
+                if let write { try await write(cleaned) }
+                else if let cleanedProgressBook, previousSucceeded { try await repository.saveProgress(cleanedProgressBook, in: cleaned) }
+                else { try await repository.save(cleaned) }
+                self?.persistedBooks = cleaned
                 if self?.bookSaveGeneration == generation { self?.errorMessage = nil }
                 return true
             } catch {
                 if let self, bookSaveGeneration == generation {
                     books = persistedBooks
-                    errorMessage = friendlySaveError(error, attempted: updated)
+                    errorMessage = friendlySaveError(error, attempted: cleaned)
                 }
                 return false
             }

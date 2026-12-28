@@ -214,6 +214,10 @@ final class BookDetailViewModel: ObservableObject {
             book.latestChapterTitle = details.latestChapterTitle ?? book.latestChapterTitle
             book.originOrder = details.originOrder
             book.variable = details.variable ?? book.variable
+            // Transient page bodies (never persisted) handed to TOC/content loading.
+            book.infoHtml = details.infoHtml
+            book.tocHtml = details.tocHtml
+            book.tocHtmlBaseURL = details.tocHtmlBaseURL
             diagnostics += detail.diagnostics
         }
         let oldBookURL = book.bookUrl

@@ -36,8 +36,31 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
     public var variable: String?
     public var readConfig: BookReadConfig?
     public var syncTime: Int64
+    /// Detail page body kept for reuse while the book moves from search/detail
+    /// into TOC parsing. Legado keeps the same value on `Book.infoHtml` as a
+    /// transient (`@Ignore`) cache, so these three fields are deliberately
+    /// excluded from `CodingKeys`: they never enter the database payload,
+    /// backups or exports.
+    public var infoHtml: String?
+    /// TOC page body when the table of contents lives on the detail page.
+    public var tocHtml: String?
+    /// The original `bookUrl` the cached `tocHtml` is valid for. Legado's
+    /// `BookInfo.analyzeBookInfo` only keeps the body when `tocUrl == bookUrl`,
+    /// so a cached body is only reused while the book still points at that
+    /// exact page (no redirects, no separate TOC URL).
+    public var tocHtmlBaseURL: String?
 
     public var id: String { bookUrl }
+
+    /// Legado's `Book.equals` compares `bookUrl` only. Every other field,
+    /// including the transient HTML caches, is ignored by equality and hashing.
+    public static func == (lhs: Book, rhs: Book) -> Bool {
+        lhs.bookUrl == rhs.bookUrl
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(bookUrl)
+    }
 
     public var displayCoverURL: String? {
         if let customCoverUrl, !customCoverUrl.isEmpty { return customCoverUrl }
@@ -84,6 +107,9 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
         variable = nil
         readConfig = nil
         syncTime = 0
+        infoHtml = nil
+        tocHtml = nil
+        tocHtmlBaseURL = nil
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -130,6 +156,10 @@ public struct Book: Codable, Hashable, Identifiable, Sendable {
         variable = try value.decodeIfPresent(String.self, forKey: .variable)
         readConfig = try value.decodeIfPresent(BookReadConfig.self, forKey: .readConfig)
         syncTime = try value.decodeIfPresent(Int64.self, forKey: .syncTime) ?? 0
+        // Transient parse caches are never decoded from persistence.
+        infoHtml = nil
+        tocHtml = nil
+        tocHtmlBaseURL = nil
     }
 }
 

@@ -26,7 +26,8 @@ struct SourceCatalogIndexTests {
         await model.load()
 
         #expect(model.enabledCount == 2)
-        #expect(model.groups == ["精选", "玄幻"])
+        // Group order follows localizedStandardCompare and depends on the runner locale.
+        #expect(Set(model.groups) == Set(["精选", "玄幻"]))
         #expect(model.groupCounts["精选"] == 2)
         #expect(model.groupCounts["玄幻"] == 1)
         #expect(model.catalogIndex.ungroupedCount == 1)

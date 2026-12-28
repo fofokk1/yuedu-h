@@ -204,11 +204,29 @@ public struct NetworkBookService: Sendable {
         book.tocUrl = searchBook.tocURL
         book.originOrder = searchBook.originOrder
         book.variable = encodeVariables(searchBook.variables)
+        // Transient bodies carried over from the search result (Legado's
+        // @Ignore Book.infoHtml / Book.tocHtml). They are only reusable for
+        // the exact page they were parsed from.
+        book.infoHtml = nonempty(searchBook.infoHtml)
+        if let tocHtml = nonempty(searchBook.tocHtml), searchBook.tocURL == searchBook.bookURL {
+            book.tocHtml = tocHtml
+            book.tocHtmlBaseURL = searchBook.bookURL
+        }
 
         guard source.ruleBookInfo != nil else {
             return .init(book: book, diagnostics: [diagnostic(
                 code: "detail.configuration", message: "书源缺少详情规则", rule: searchBook.bookURL
             )])
+        }
+        // Legado stores the search response on SearchBook.infoHtml. When the
+        // search page already was the detail page, parse that body instead of
+        // requesting the same URL again.
+        if let cached = nonempty(searchBook.infoHtml),
+           let cachedResponse = Self.cachedResponse(url: searchBook.bookURL, html: cached) {
+            return await analyzeDetail(
+                response: cachedResponse, book: book, source: source,
+                predecoded: (cached, HTTPResponse.decodeJSON(from: cached))
+            )
         }
         do {
             let response = try await request(
@@ -237,11 +255,8 @@ public struct NetworkBookService: Sendable {
                 code: "detail.configuration", message: "书源缺少详情规则", rule: book.bookUrl
             )])
         }
-        var document = if let predecoded {
-            PageDocument(text: predecoded.text, json: predecoded.json, baseURL: response.finalURL.absoluteString)
-        } else {
-            PageDocument(response: response)
-        }
+        let decoded = predecoded ?? response.decodeTextAndJSON()
+        var document = PageDocument(text: decoded.text, json: decoded.json, baseURL: response.finalURL.absoluteString)
         var diagnostics: [RuleDiagnostic] = []
         var execution = context
         execution.variables = decodeVariables(book.variable).merging(response.requestVariables) { _, value in value }
@@ -305,6 +320,7 @@ public struct NetworkBookService: Sendable {
             ?? response.finalURL.absoluteString
         book.variable = encodeVariables(execution.variables)
         diagnostics += [name, author, kind, wordCount, lastChapter, intro, cover, toc].flatMap(\.diagnostics)
+        cacheDetailPage(decoded.text, in: &book)
         return .init(book: book, diagnostics: diagnostics)
     }
 
@@ -343,6 +359,12 @@ public struct NetworkBookService: Sendable {
         found.tocURL = book.tocUrl
         found.originOrder = book.originOrder
         found.variable = book.variable
+        // Legado's Book.toSearchBook() carries the transient TOC body too.
+        found.tocHtml = book.tocHtml
+        // The page this detail was parsed from is the search response itself;
+        // keep it so opening the result does not request the detail URL again.
+        let body = predecoded?.text ?? response.decodedText
+        if body.utf8.count <= Self.maximumCachedPageBytes { found.infoHtml = body }
         return .init(sourceID: source.id, books: [found], diagnostics: detail.diagnostics)
     }
 
@@ -443,6 +465,9 @@ public struct NetworkBookService: Sendable {
         if listRule.hasPrefix("-") || listRule.hasPrefix("+") { listRule.removeFirst() }
         let directAudio = source.bookSourceType == 1 && nonempty(source.ruleContent?.content) == nil
         let firstURL = nonempty(book.tocUrl) ?? book.bookUrl
+        // Legado parses the detail page body again when the TOC lives on it
+        // (book.tocUrl == book.bookUrl and the page was captured as tocHtml).
+        let cachedTOC = cachedTOCPage(book, firstURL: firstURL)
         var queue = [firstURL]
         var visited = Set<String>()
         var requested = Set<String>()
@@ -458,18 +483,20 @@ public struct NetworkBookService: Sendable {
             queue.removeFirst()
             guard requested.insert(pageURL).inserted else { continue }
             do {
-                let response = try await request(
-                    pageURL,
-                    source: source,
-                    stage: .toc,
-                    baseURL: URL(string: book.bookUrl),
-                    context: .init(variables: sharedContext.variables, source: source, book: book)
-                )
-                let canonicalURL = response.finalURL.absoluteString
+                let snapshot = try await pageSnapshot(cached: pageURL == firstURL ? cachedTOC : nil) {
+                    try await request(
+                        pageURL,
+                        source: source,
+                        stage: .toc,
+                        baseURL: URL(string: book.bookUrl),
+                        context: .init(variables: sharedContext.variables, source: source, book: book)
+                    )
+                }
+                let canonicalURL = snapshot.canonicalURL
                 guard visited.insert(pageIdentity(pageURL, finalURL: canonicalURL)).inserted else { continue }
-                let document = PageDocument(response: response)
+                let document = snapshot.document
                 var pageContext = sharedContext
-                pageContext.variables.merge(response.requestVariables) { _, requestValue in requestValue }
+                pageContext.variables.merge(snapshot.requestVariables) { _, requestValue in requestValue }
                 pageContext.baseURL = document.baseURL
                 let list = await evaluate(listRule, in: document, listMode: true, context: pageContext)
                 diagnostics += list.diagnostics
@@ -478,7 +505,7 @@ public struct NetworkBookService: Sendable {
                 if !items.isEmpty {
                     let cancellation = RuleExecutionCancellation()
                     let baseURL = document.baseURL
-                    let finalURL = response.finalURL
+                    let finalURL = snapshot.finalURL
                     let bookURL = book.bookUrl
                     let pageContextSnapshot = pageContext
                     let initialCount = chapters.count
@@ -541,7 +568,7 @@ public struct NetworkBookService: Sendable {
                 diagnostics += next.diagnostics
                 sharedContext.variables = next.variables
                 for value in next.strings where !value.isEmpty {
-                    let absolute = resolve(value, against: response.finalURL)
+                    let absolute = resolve(value, against: snapshot.finalURL)
                     if !requested.contains(absolute), !queue.contains(absolute) { queue.append(absolute) }
                 }
             } catch is CancellationError {
@@ -615,31 +642,41 @@ public struct NetworkBookService: Sendable {
         let stopURL = nextChapterURL.map { value in
             URL(string: chapter.baseUrl).map { resolve(value, against: $0) } ?? value
         }
+        // Legado reuses the detail/TOC body for a chapter whose URL is the
+        // book's own page (`bookChapter.url == book.bookUrl && tocHtml`).
+        let cachedContent: (html: String, baseURL: String)? = {
+            guard let html = nonempty(book.tocHtml), html.utf8.count <= Self.maximumCachedPageBytes,
+                  chapter.url == book.bookUrl,
+                  let baseURL = nonempty(book.tocHtmlBaseURL), baseURL == book.bookUrl else { return nil }
+            return (html, baseURL)
+        }()
 
         while let pageURL = queue.first, visited.count < max(maxPages, 1) {
             queue.removeFirst()
             guard pageURL != stopURL, requested.insert(pageURL).inserted else { continue }
             do {
-                let response = try await request(
-                    pageURL,
-                    source: source,
-                    stage: .content,
-                    baseURL: URL(string: chapter.baseUrl),
-                    context: .init(
-                        variables: contentVariables,
+                let snapshot = try await pageSnapshot(cached: pageURL == chapter.url ? cachedContent : nil) {
+                    try await request(
+                        pageURL,
                         source: source,
-                        book: book,
-                        chapter: chapter
-                    ),
-                    contentRules: rules
-                )
-                let canonicalURL = response.finalURL.absoluteString
+                        stage: .content,
+                        baseURL: URL(string: chapter.baseUrl),
+                        context: .init(
+                            variables: contentVariables,
+                            source: source,
+                            book: book,
+                            chapter: chapter
+                        ),
+                        contentRules: rules
+                    )
+                }
+                let canonicalURL = snapshot.canonicalURL
                 guard canonicalURL != stopURL,
                       visited.insert(pageIdentity(pageURL, finalURL: canonicalURL)).inserted else { continue }
-                let document = PageDocument(response: response)
+                let document = snapshot.document
                 if firstDocument == nil { firstDocument = document }
                 var execution = RuleExecutionContext(
-                    variables: contentVariables.merging(response.requestVariables) { _, requestValue in requestValue },
+                    variables: contentVariables.merging(snapshot.requestVariables) { _, requestValue in requestValue },
                     baseURL: canonicalURL,
                     source: source,
                     book: book,
@@ -651,18 +688,18 @@ public struct NetworkBookService: Sendable {
                 contentVariables = execution.variables
                 var pageContent = content.strings.filter { !$0.isEmpty }.joined(separator: "\n")
                 if !isAudio {
-                    pageContent = ChapterImageParser().normalize(pageContent, baseURL: response.finalURL,
+                    pageContent = ChapterImageParser().normalize(pageContent, baseURL: snapshot.finalURL,
                         allowBareURLs: source.bookSourceType == 2 || rules.imageStyle?.uppercased() == "FULL")
                 }
                 if source.bookSourceType == 0 || source.bookSourceType == 2 {
-                    pageContent = ChapterHTMLFormatter().format(pageContent, baseURL: response.finalURL)
+                    pageContent = ChapterHTMLFormatter().format(pageContent, baseURL: snapshot.finalURL)
                 }
                 if !pageContent.isEmpty { contents.append(pageContent) }
                 let next = await evaluate(rules.nextContentUrl, in: document, context: execution)
                 diagnostics += next.diagnostics
                 contentVariables = next.variables
                 for value in next.strings where !value.isEmpty {
-                    let absolute = resolve(value, against: response.finalURL)
+                    let absolute = resolve(value, against: snapshot.finalURL)
                     if absolute != stopURL, !requested.contains(absolute), !queue.contains(absolute) {
                         queue.append(absolute)
                     }
@@ -1043,6 +1080,75 @@ public struct NetworkBookService: Sendable {
 
     private func diagnostic(code: String, message: String, rule: String) -> RuleDiagnostic {
         .init(severity: .error, code: code, message: message, rule: rule)
+    }
+
+    /// Pages larger than this are parsed as usual but their body is not
+    /// retained for reuse, bounding the in-memory detail/TOC cache.
+    static let maximumCachedPageBytes = 2 * 1_024 * 1_024
+
+    /// A page body either fetched now or reused from an in-memory cache.
+    private struct PageSnapshot: Sendable {
+        var document: PageDocument
+        var canonicalURL: String
+        var finalURL: URL
+        var requestVariables: [String: String]
+    }
+
+    private func pageSnapshot(
+        cached: (html: String, baseURL: String)?,
+        fetch: () async throws -> HTTPResponse
+    ) async throws -> PageSnapshot {
+        if let cached, let url = URL(string: cached.baseURL) {
+            return PageSnapshot(
+                document: PageDocument(text: cached.html, json: HTTPResponse.decodeJSON(from: cached.html),
+                                       baseURL: cached.baseURL),
+                canonicalURL: cached.baseURL,
+                finalURL: url,
+                requestVariables: [:]
+            )
+        }
+        let response = try await fetch()
+        return PageSnapshot(
+            document: PageDocument(response: response),
+            canonicalURL: response.finalURL.absoluteString,
+            finalURL: response.finalURL,
+            requestVariables: response.requestVariables
+        )
+    }
+
+    /// A synthetic response for a body captured earlier (no request is made).
+    private static func cachedResponse(url: String, html: String) -> HTTPResponse? {
+        guard let url = URL(string: url) else { return nil }
+        return HTTPResponse(data: Data(html.utf8), statusCode: 200, headers: [:], finalURL: url)
+    }
+
+    /// Retain a successfully parsed detail page as Legado's transient
+    /// `Book.tocHtml`. Android's `BookInfo.analyzeBookInfo` only stores the body
+    /// when the TOC URL equals the *original* book URL, so a detail page that
+    /// redirected elsewhere (or whose TOC lives on another URL) is never
+    /// cached. `Book.infoHtml` is left untouched: Android never writes it from
+    /// a network detail parse, and a body carried over from search is preserved.
+    private func cacheDetailPage(_ html: String, in book: inout Book) {
+        if html.utf8.count <= Self.maximumCachedPageBytes, book.tocUrl == book.bookUrl {
+            book.tocHtml = html
+            book.tocHtmlBaseURL = book.bookUrl
+        } else {
+            book.tocHtml = nil
+            book.tocHtmlBaseURL = nil
+        }
+    }
+
+    /// Legado reuses `tocHtml` only when `book.bookUrl == book.tocUrl`, and the
+    /// body is only valid for the page it was fetched from.
+    private func cachedTOCPage(_ book: Book, firstURL: String) -> (html: String, baseURL: String)? {
+        guard book.tocUrl == book.bookUrl,
+              firstURL == book.bookUrl,
+              let html = nonempty(book.tocHtml),
+              html.utf8.count <= Self.maximumCachedPageBytes,
+              let baseURL = nonempty(book.tocHtmlBaseURL),
+              baseURL == book.bookUrl
+        else { return nil }
+        return (html, baseURL)
     }
 
     private struct PageDocument: Sendable {
