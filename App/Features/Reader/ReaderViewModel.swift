@@ -977,7 +977,6 @@ final class ReaderViewModel: ObservableObject {
         guard !Task.isCancelled,
               generation == chapterLoadGeneration,
               book.bookUrl == bookURL,
-              let sourceID,
               source?.id == sourceID,
               book.origin == sourceID,
               !book.isLocal,

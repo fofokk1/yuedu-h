@@ -67,7 +67,12 @@ public actor LibraryPassageSearch {
         // A non-comic ZIP is either an ebook collection (imported as individual
         // books) or an invalid archive. It must never enter the TXT path.
         if localExtension == "zip" { return }
-        let epub = localExtension == "epub" ? url.map { try EPUBBook(url: $0) } : nil
+        let epub: EPUBBook?
+        if localExtension == "epub", let url {
+            epub = try EPUBBook(url: url)
+        } else {
+            epub = nil
+        }
         let textSession = localExtension == "txt" && epub == nil ? try local.openTextSession(for: book) : nil
         let applicable = offlineCopy != nil || book.readConfig?.useReplaceRule == false ? [] : ContentSanitizer.applicableRules(rules, for: book)
         let sanitizer = ContentSanitizer()

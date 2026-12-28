@@ -450,7 +450,11 @@ public struct UmdBook: Sendable {
         var failure: UmdBookError?
 
         input.withUnsafeBytes { raw in
-            stream.pointee.src_ptr = raw.bindMemory(to: UInt8.self).baseAddress
+            guard let baseAddress = raw.bindMemory(to: UInt8.self).baseAddress else {
+                failure = .corruptedText
+                return
+            }
+            stream.pointee.src_ptr = baseAddress
             stream.pointee.src_size = input.count
             stream.pointee.dst_ptr = destination
             stream.pointee.dst_size = bufferSize

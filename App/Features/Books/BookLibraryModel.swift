@@ -1234,8 +1234,8 @@ final class BookLibraryModel: ObservableObject {
                     try await Self.writeBatchBooksAndChapters(
                         saved,
                         chaptersByBookURL: chaptersByBookURL,
-                        repository: repository,
-                        chapterRepository: chapterRepository
+                        repository: self.repository,
+                        chapterRepository: self.chapterRepository
                     )
                 }) else {
                     throw LocalFileError.saveFailed(errorMessage ?? "无法写入数据库")
@@ -1329,8 +1329,8 @@ final class BookLibraryModel: ObservableObject {
                     saved,
                     chapters: report.chapters,
                     bookURL: report.book.bookUrl,
-                    repository: repository,
-                    chapterRepository: chapterRepository
+                    repository: self.repository,
+                    chapterRepository: self.chapterRepository
                 )
             }) else {
                 throw LocalFileError.saveFailed(errorMessage ?? "无法写入数据库")
