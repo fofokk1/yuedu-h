@@ -18,6 +18,15 @@ public protocol SourceSwitchBookRepository: BookRepository {
     func saveSourceSwitch(_ books: [Book], chapters: [BookChapter], bookURL: String) async throws
 }
 
+/// Atomically stores the shelf plus directories for several newly imported
+/// books (for example one ebook ZIP expanded into multiple shelf entries).
+public protocol BatchBookChapterRepository: SourceSwitchBookRepository {
+    func saveBooksAndChapters(
+        _ books: [Book],
+        chaptersByBookURL: [String: [BookChapter]]
+    ) async throws
+}
+
 public actor FileBookRepository: BookRepository {
     private let fileURL: URL
     private let encoder: JSONEncoder

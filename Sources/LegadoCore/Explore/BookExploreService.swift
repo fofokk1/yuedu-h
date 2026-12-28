@@ -44,6 +44,81 @@ final class ExploreScriptState: @unchecked Sendable {
     }
 }
 
+/// Bounded, thread-safe cache for successful explore kind menus.
+///
+/// The key carries the source id, the explore rule text and the info-map
+/// snapshot used for the call, so editing a source, switching explore rule or
+/// changing a dynamic control can never reuse a stale menu. Only reports
+/// without diagnostics are stored.
+final class ExploreKindsCache: @unchecked Sendable {
+    struct Key: Hashable, Sendable {
+        let sourceID: String
+        let exploreURL: String
+        let infoMap: [String: String]
+    }
+
+    static let shared = ExploreKindsCache(capacity: 99)
+
+    private let capacity: Int
+    private let lock = NSLock()
+    private var storage: [Key: ExploreKindsReport] = [:]
+    private var order: [Key] = []
+
+    init(capacity: Int) {
+        self.capacity = max(0, capacity)
+    }
+
+    func report(for key: Key) -> ExploreKindsReport? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let report = storage[key] else { return nil }
+        if let index = order.firstIndex(of: key) {
+            order.remove(at: index)
+            order.append(key)
+        }
+        return report
+    }
+
+    func store(_ report: ExploreKindsReport, for key: Key) {
+        guard capacity > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if storage[key] == nil {
+            while order.count >= capacity, let oldest = order.first {
+                order.removeFirst()
+                storage.removeValue(forKey: oldest)
+            }
+            order.append(key)
+        } else if let index = order.firstIndex(of: key) {
+            order.remove(at: index)
+            order.append(key)
+        }
+        storage[key] = report
+    }
+
+    func removeAll(sourceID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let removed = order.filter { $0.sourceID == sourceID }
+        guard !removed.isEmpty else { return }
+        order.removeAll { $0.sourceID == sourceID }
+        for key in removed { storage.removeValue(forKey: key) }
+    }
+
+    func removeAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        order.removeAll()
+        storage.removeAll()
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage.count
+    }
+}
+
 public struct BookExploreService: Sendable {
     private let transport: any HTTPTransport
     private let urlBuilder: LegadoURLBuilder
@@ -113,12 +188,26 @@ public struct BookExploreService: Sendable {
         return prefix == "@js:" || prefix == "<js>" ? raw : "@js:" + raw
     }
 
+    /// Drops the cached kind menu of one source after its login state or
+    /// explore rule changes, or when the user explicitly refreshes it.
+    public static func clearKindsCache(for sourceID: String) {
+        ExploreKindsCache.shared.removeAll(sourceID: sourceID)
+    }
+
+    public static func clearAllKindsCaches() {
+        ExploreKindsCache.shared.removeAll()
+    }
+
     public func kinds(for source: BookSource, infoMap current: [String: String]? = nil) async -> ExploreKindsReport {
         guard let rule = source.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rule.isEmpty else { return .init() }
         var diagnostics: [RuleDiagnostic] = []
         let rendered: String
         let initial = current ?? loadExploreInfoMap(for: source)
+        let cacheKey = ExploreKindsCache.Key(sourceID: source.id, exploreURL: rule, infoMap: initial)
+        if let cached = ExploreKindsCache.shared.report(for: cacheKey) {
+            return cached
+        }
         let state = ExploreScriptState(.kinds, infoMap: initial)
         var infoMap = initial
         if rule.lowercased().hasPrefix("@js:") || rule.lowercased().hasPrefix("<js>") {
@@ -139,7 +228,11 @@ public struct BookExploreService: Sendable {
                 }
             }
             if !Task.isCancelled { state.persist(infoMap, sourceID: source.id, byDefault: infoMap != initial) }
-            return .init(kinds: kinds, diagnostics: diagnostics, infoMap: infoMap)
+            let report = ExploreKindsReport(kinds: kinds, diagnostics: diagnostics, infoMap: infoMap)
+            if diagnostics.isEmpty, !Task.isCancelled {
+                ExploreKindsCache.shared.store(report, for: cacheKey)
+            }
+            return report
         } catch let error as RuleEngineError {
             return .init(diagnostics: diagnostics + [error.diagnostic], infoMap: initial)
         } catch {

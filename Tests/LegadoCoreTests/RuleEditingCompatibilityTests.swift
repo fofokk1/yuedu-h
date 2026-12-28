@@ -179,4 +179,20 @@ struct RuleEditingCompatibilityTests {
         let mergedRules = ReplaceRuleImporter().merge([ruleB], into: [ruleA, ruleA])
         #expect(mergedRules.first?.name == "乙")
     }
+
+    @Test func regexReplacementCallbackIsCutOffByHardDeadline() {
+        let clock = ContinuousClock()
+        let started = clock.now
+        #expect(throws: RuleEngineError.self) {
+            try RegexEvaluator().replacingStrict(
+                pattern: "a",
+                in: "a a",
+                timeoutMilliseconds: 15
+            ) { _ in
+                Thread.sleep(forTimeInterval: 0.12)
+                return "b"
+            }
+        }
+        #expect(started.duration(to: clock.now) < .milliseconds(250))
+    }
 }

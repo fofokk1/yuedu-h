@@ -252,7 +252,10 @@ private struct ReadingLocalBookFileImporterModifier: ViewModifier {
         }) {
             let epub = UTType(filenameExtension: "epub") ?? UTType(importedAs: "org.idpf.epub-container")
             let cbz = UTType(filenameExtension: "cbz") ?? UTType(importedAs: "com.macitbetter.cbz-archive")
-            ReadingImportPicker(contentTypes: [.plainText, epub, cbz, .zip, .pdf], allowsMultipleSelection: true) { urls in
+            let mobi = UTType(filenameExtension: "mobi") ?? UTType(importedAs: "com.amazon.mobi")
+            let azw = UTType(filenameExtension: "azw") ?? UTType(importedAs: "com.amazon.azw")
+            let umd = UTType(filenameExtension: "umd") ?? UTType(importedAs: "com.yueduh.reader.umd")
+            ReadingImportPicker(contentTypes: [.plainText, epub, cbz, mobi, azw, umd, .zip, .pdf], allowsMultipleSelection: true) { urls in
                 pickedFiles = urls.map { LocalBookImportFile(url: $0) }
                 isPresented = false
                 deliverFilesWhenReady()

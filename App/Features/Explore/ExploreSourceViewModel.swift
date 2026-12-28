@@ -51,12 +51,17 @@ final class ExploreSourceViewModel: ObservableObject {
 
     func load() async {
         guard state == .idle else { return }
-        await reload()
+        // First load may reuse the cached successful menu and otherwise falls
+        // back to the persisted explore info map.
+        await loadMenu()
     }
 
     func reload() async {
         guard !isPerformingAction else { return }
-        await loadMenu()
+        // Explicit refresh drops the cached menu while preserving values typed
+        // or toggled in the open menu, including an intentionally empty map.
+        BookExploreService.clearKindsCache(for: source.id)
+        await loadMenu(currentValues: infoMap)
     }
 
     private func loadMenu(currentValues: [String: String]? = nil) async {

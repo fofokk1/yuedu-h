@@ -34,11 +34,24 @@ public struct RuleEngine: Sendable {
         var execution = context
         execution.cancellation = cancellation
         let snapshot = execution
+        let seconds = context.requestTimeout ?? RuleExecutionWorker.defaultTimeout
+        let milliseconds = max(1, Int((seconds * 1_000).rounded()))
         return await withTaskCancellationHandler {
             do {
-                return try await RuleExecutionWorker.runRule {
+                return try await RuleExecutionWorker.runRule(
+                    timeout: seconds,
+                    cancellation: cancellation,
+                    timeoutError: {
+                        RuleEngineError.resourceLimit(
+                            rule: rule,
+                            detail: "规则执行超时（\(milliseconds) ms）；调用方已停止等待，超时通道已隔离"
+                        )
+                    }
+                ) {
                     evaluateSynchronously(rule, in: input, listMode: listMode, context: snapshot)
                 }
+            } catch let error as RuleEngineError {
+                return .init(diagnostics: [error.diagnostic], variables: context.variables, rssArticle: context.rssArticle)
             } catch {
                 return .init(diagnostics: [.init(severity: .error, code: "rule.unexpected", message: error.localizedDescription, rule: rule)],
                              variables: context.variables, rssArticle: context.rssArticle)
@@ -53,11 +66,24 @@ public struct RuleEngine: Sendable {
         var execution = context
         execution.cancellation = cancellation
         let snapshot = execution
+        let seconds = context.requestTimeout ?? RuleExecutionWorker.defaultTimeout
+        let milliseconds = max(1, Int((seconds * 1_000).rounded()))
         return await withTaskCancellationHandler {
             do {
-                return try await RuleExecutionWorker.runRule {
+                return try await RuleExecutionWorker.runRule(
+                    timeout: seconds,
+                    cancellation: cancellation,
+                    timeoutError: {
+                        RuleEngineError.resourceLimit(
+                            rule: rule,
+                            detail: "规则执行超时（\(milliseconds) ms）；调用方已停止等待，超时通道已隔离"
+                        )
+                    }
+                ) {
                     evaluateSynchronously(rule, inText: input, baseURL: baseURL, listMode: listMode, context: snapshot)
                 }
+            } catch let error as RuleEngineError {
+                return .init(diagnostics: [error.diagnostic], variables: context.variables, rssArticle: context.rssArticle)
             } catch {
                 return .init(diagnostics: [.init(severity: .error, code: "rule.unexpected", message: error.localizedDescription, rule: rule)],
                              variables: context.variables, rssArticle: context.rssArticle)
@@ -102,7 +128,7 @@ public struct RuleEngine: Sendable {
             }
             let rendered = try renderDynamicRule(extracted.rule, result: input, context: context)
             if rendered.captureLiteral {
-                return literalEvaluation(rendered.rule, context: rendered.context)
+                return try literalEvaluation(rendered.rule, context: rendered.context)
             }
             if rendered.context.variables != context.variables || rendered.context.rssArticle != nil {
                 var result = evaluatePrepared(rendered.rule, in: input, listMode: listMode, context: rendered.context)
@@ -152,7 +178,12 @@ public struct RuleEngine: Sendable {
                 }
             }
             return .init(
-                values: try applyingReplacement(to: combine(results, with: plan.combination), plan: plan, listMode: listMode || context.replacesEachListItem),
+                values: try applyingReplacement(
+                    to: combine(results, with: plan.combination),
+                    plan: plan,
+                    listMode: listMode || context.replacesEachListItem,
+                    context: context
+                ),
                 diagnostics: diagnostics,
                 variables: execution.variables,
                 rssArticle: execution.rssArticle
@@ -212,7 +243,7 @@ public struct RuleEngine: Sendable {
             }
             let rendered = try renderDynamicRule(extracted.rule, result: .string(input), context: context)
             if rendered.captureLiteral {
-                return literalEvaluation(rendered.rule, context: rendered.context)
+                return try literalEvaluation(rendered.rule, context: rendered.context)
             }
             if rendered.context.variables != context.variables || rendered.context.rssArticle != nil {
                 var result = evaluatePrepared(rendered.rule, inText: input, baseURL: baseURL, listMode: listMode, context: rendered.context)
@@ -247,7 +278,11 @@ public struct RuleEngine: Sendable {
                 var stage = input
                 var captures: [[String]] = []
                 for (index, pattern) in patterns.enumerated() {
-                    captures = try regex.captureGroups(pattern: pattern, input: stage)
+                    captures = try regex.captureGroups(
+                        pattern: pattern,
+                        input: stage,
+                        timeoutMilliseconds: regexTimeoutMilliseconds(context)
+                    )
                     if index + 1 < patterns.count {
                         stage = captures.compactMap(\.first).joined()
                     }
@@ -290,7 +325,12 @@ public struct RuleEngine: Sendable {
                 }
             }
             return .init(
-                values: try applyingReplacement(to: combine(results, with: plan.combination), plan: plan, listMode: listMode || context.replacesEachListItem),
+                values: try applyingReplacement(
+                    to: combine(results, with: plan.combination),
+                    plan: plan,
+                    listMode: listMode || context.replacesEachListItem,
+                    context: context
+                ),
                 diagnostics: diagnostics,
                 variables: execution.variables,
                 rssArticle: execution.rssArticle
@@ -321,7 +361,11 @@ public struct RuleEngine: Sendable {
         case .jsonPath:
             rawValues = try jsonPath.evaluateRule(branch.expression, in: input)
         case .regex:
-            let matches = try regex.captureGroups(pattern: branch.expression, input: input.stringValue)
+            let matches = try regex.captureGroups(
+                pattern: branch.expression,
+                input: input.stringValue,
+                timeoutMilliseconds: regexTimeoutMilliseconds(context)
+            )
             rawValues = matches.map { .array($0.map(JSONValue.string)) }
         case .css:
             throw RuleEngineError.unsupportedRule(rule: branch.expression, feature: "CSS selector")
@@ -370,7 +414,11 @@ public struct RuleEngine: Sendable {
             }
             raw = try jsonPath.evaluateRule(branch.expression, in: root).map(\.stringValue)
         case .regex:
-            raw = try regex.captureGroups(pattern: branch.expression, input: input).map { captures in
+            raw = try regex.captureGroups(
+                pattern: branch.expression,
+                input: input,
+                timeoutMilliseconds: regexTimeoutMilliseconds(context)
+            ).map { captures in
                 captures.count > 1 ? captures.dropFirst().joined() : captures.first ?? ""
             }
         case .javaScript:
@@ -393,12 +441,23 @@ public struct RuleEngine: Sendable {
             : result.strings.joined(separator: "\n").isEmpty
     }
 
-    private func applyingReplacement(to values: [JSONValue], plan: RulePlan, listMode: Bool) throws -> [JSONValue] {
+    private func applyingReplacement(
+        to values: [JSONValue],
+        plan: RulePlan,
+        listMode: Bool,
+        context: RuleExecutionContext
+    ) throws -> [JSONValue] {
         guard let branch = plan.branches.first, let pattern = branch.replacePattern, !pattern.isEmpty else { return values }
         let strings = RuleEvaluation(values: values).strings
         let inputs = listMode ? strings : [strings.joined(separator: "\n")]
         return try inputs.map {
-            .string(try regex.replacing(pattern: pattern, in: $0, with: branch.replacement, firstOnly: branch.replaceFirst))
+            .string(try regex.replacing(
+                pattern: pattern,
+                in: $0,
+                with: branch.replacement,
+                firstOnly: branch.replaceFirst,
+                timeoutMilliseconds: regexTimeoutMilliseconds(context)
+            ))
         }
     }
 
@@ -756,18 +815,24 @@ public struct RuleEngine: Sendable {
         return (output, nextContext, captureLiteral)
     }
 
-    private func literalEvaluation(_ source: String, context: RuleExecutionContext) -> RuleEvaluation {
+    private func literalEvaluation(_ source: String, context: RuleExecutionContext) throws -> RuleEvaluation {
         let components = source.components(separatedBy: "##")
         var value = components.first ?? ""
         if components.count > 1, !components[1].isEmpty {
-            value = (try? regex.replacing(
+            value = try regex.replacing(
                 pattern: components[1],
                 in: value,
                 with: components.count > 2 ? components[2] : "",
-                firstOnly: components.count > 3
-            )) ?? value
+                firstOnly: components.count > 3,
+                timeoutMilliseconds: regexTimeoutMilliseconds(context)
+            )
         }
         return .init(values: [.string(value)], variables: context.variables, rssArticle: context.rssArticle)
+    }
+
+    private func regexTimeoutMilliseconds(_ context: RuleExecutionContext) -> Int64 {
+        guard let seconds = context.requestTimeout, seconds.isFinite, seconds > 0 else { return 3_000 }
+        return max(1, min(Int64((seconds * 1_000).rounded()), 60_000))
     }
 
     private struct JavaScriptPipeline {

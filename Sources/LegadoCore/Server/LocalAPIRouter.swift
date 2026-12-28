@@ -318,7 +318,7 @@ public struct LocalAPIRouter: Sendable {
                     ?? ""
                 let filename = URL(fileURLWithPath: rawName).lastPathComponent
                 guard !filename.isEmpty, !request.body.isEmpty else {
-                    throw LocalServerError.badRequest("请通过 ?filename=书名.txt|epub|pdf|cbz|zip 上传非空文件。")
+                    throw LocalServerError.badRequest("请通过 ?filename=书名.txt|epub|pdf|mobi|azw|umd|cbz|zip 上传非空文件。")
                 }
                 let report = try await provider.uploadLocalBook(filename: filename, data: request.body)
                 return RESTResult(
@@ -471,10 +471,10 @@ public struct LocalAPIRouter: Sendable {
           </section>
 
           <section class="card">
-            <h2>局域网传书（TXT / EPUB / PDF / CBZ / ZIP）</h2>
+            <h2>局域网传书（TXT / EPUB / PDF / MOBI / AZW / UMD / CBZ / 漫画 ZIP）</h2>
             <p>需在 App 内开启「允许外部写入」。可一次多选或拖拽文件到下方区域。</p>
-            <div class="drop" id="drop" onclick="document.getElementById('picker').click()">点击选择或拖拽 TXT / EPUB / PDF / CBZ / ZIP 文件到这里</div>
-            <input id="picker" type="file" multiple accept=".txt,.epub,.pdf,.cbz,.zip" style="display:none" onchange="uploadFiles(this.files)" />
+            <div class="drop" id="drop" onclick="document.getElementById('picker').click()">点击选择或拖拽 TXT / EPUB / PDF / MOBI / AZW / UMD / CBZ / 漫画 ZIP 文件到这里（电子书 ZIP 请在 App 内批量导入）</div>
+            <input id="picker" type="file" multiple accept=".txt,.epub,.pdf,.mobi,.azw,.umd,.cbz,.zip" style="display:none" onchange="uploadFiles(this.files)" />
             <pre id="uploadOut" style="display:none"></pre>
           </section>
 

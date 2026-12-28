@@ -284,6 +284,9 @@ private final class AppLocalServerDataProvider: LocalServerDataProvider, @unchec
             throw LocalBookError.unsupportedFormat
         }
         try data.write(to: tempFile, options: .atomic)
+        if LocalBookService.isEbookArchive(tempFile) {
+            throw LocalServerError.badRequest("电子书 ZIP 请通过 App 内批量导入，或拆分后上传。")
+        }
         let previewReport = try await Task.detached {
             try LocalBookService.live().openFile(at: tempFile)
         }.value
@@ -554,7 +557,7 @@ struct LocalServerView: View {
             } header: {
                 Text("连接信息")
             } footer: {
-                Text("在电脑浏览器打开「网页工作台」可直接拖拽上传 TXT / EPUB / PDF / CBZ / ZIP 漫画包；在支持 Streamable HTTP 的 MCP 客户端中填入上方 JSON 即可直接查询书架、正文与笔记。")
+                Text("在电脑浏览器打开「网页工作台」可直接拖拽上传 TXT / EPUB / PDF / MOBI / AZW / UMD 或 CBZ / 漫画 ZIP；电子书 ZIP 需在 App 内批量导入拆分。在支持 Streamable HTTP 的 MCP 客户端中填入上方 JSON 即可直接查询书架、正文与笔记。")
             }
 
             Section {

@@ -1047,7 +1047,9 @@ struct LocalBookImportReviewView: View {
         files.filter { selectedPaths.contains($0.url.path) }
     }
     private var canMergeComics: Bool {
-        selectedFiles.count >= 2 && selectedFiles.allSatisfy { LocalBookService.isComicArchive($0.url) }
+        selectedFiles.count >= 2 && selectedFiles.allSatisfy {
+            LocalBookService.isComicArchive($0.url) && !LocalBookService.isEbookArchive($0.url)
+        }
     }
 
     init(files: [LocalBookImportFile], onFinish: @escaping () -> Void) {
@@ -1080,8 +1082,8 @@ struct LocalBookImportReviewView: View {
                         Text("批量漫画选项")
                     } footer: {
                         Text(mergeComicArchives
-                             ? "按文件名自然排序将所选 CBZ / ZIP 合并为一部漫画的连续章节。"
-                             : "每个 CBZ / ZIP 压缩包单独作为一本书加入书架，包内子目录会自动分章。")
+                             ? "按文件名自然排序将所选 CBZ / 漫画 ZIP 合并为一部漫画的连续章节。"
+                             : "每个 CBZ / 漫画 ZIP 压缩包单独作为一本书加入书架，包内子目录会自动分章；电子书 ZIP 会拆分为多本书。")
                     }
                 }
 
@@ -1098,15 +1100,8 @@ struct LocalBookImportReviewView: View {
                                     Text(url.lastPathComponent).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if LocalBookService.isComicArchive(url) {
-                                    Text("漫画")
-                                        .font(.caption2.weight(.medium))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(ReadingTheme.coral.opacity(0.14), in: Capsule())
-                                        .foregroundStyle(ReadingTheme.coral)
-                                } else if LocalBookService.isPDF(url) {
-                                    Text("PDF")
+                                if let badge = importBadge(for: url) {
+                                    Text(badge)
                                         .font(.caption2.weight(.medium))
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
@@ -1164,6 +1159,15 @@ struct LocalBookImportReviewView: View {
     private func finish() {
         onFinish()
         dismiss()
+    }
+
+    private func importBadge(for url: URL) -> String? {
+        if LocalBookService.isEbookArchive(url) { return "电子书 ZIP" }
+        if LocalBookService.isComicArchive(url) { return "漫画" }
+        if LocalBookService.isPDF(url) { return "PDF" }
+        if LocalBookService.isMOBI(url) { return url.pathExtension.lowercased() == "azw" ? "AZW" : "MOBI" }
+        if LocalBookService.isUMD(url) { return "UMD" }
+        return nil
     }
 
     private static func suggestedSeriesName(from urls: [URL], fallback: String) -> String {

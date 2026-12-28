@@ -3762,7 +3762,7 @@ struct ReaderView: View {
                     if model.isOfflineCopy {
                         Text("离线副本只读本机保存的文字。书架和云端的阅读位置保持不变。")
                     } else if !model.canEditContent {
-                        Text("本地 TXT / EPUB / PDF 直接读取原文件。本章编辑与网络刷新仅对网络书籍开放。")
+                        Text("本地 TXT / EPUB / PDF / MOBI / AZW / UMD 与漫画直接读取原文件。本章编辑与网络刷新仅对网络书籍开放。")
                     } else if findsReadableChapter {
                         Text("加载失败时会用书名搜索已启用的同类书源。找到本章后可先预览，确认后才换源。")
                     }

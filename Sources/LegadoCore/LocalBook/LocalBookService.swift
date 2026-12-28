@@ -8,14 +8,18 @@ public enum LocalBookError: Error, LocalizedError, Sendable {
     case unreadableEncoding
     case missingFile
     case emptyFile
+    case ebookArchiveRequiresBatchImport
+    case invalidArchive(String)
 
     public var errorDescription: String? {
         switch self {
-        case .unsupportedFormat: "当前支持 TXT、EPUB、PDF 和 CBZ / ZIP 漫画包"
+        case .unsupportedFormat: "当前支持 TXT、EPUB、PDF、MOBI、AZW、UMD、CBZ、漫画 ZIP 和电子书 ZIP"
         case .oversized: "本地书超过当前配置允许的大小"
         case .unreadableEncoding: "无法识别 TXT 编码"
         case .missingFile: "本地书文件已丢失"
         case .emptyFile: "TXT 文件没有正文"
+        case .ebookArchiveRequiresBatchImport: "电子书 ZIP 需要通过批量导入拆分为单本书"
+        case .invalidArchive(let detail): "压缩包无效或内容不符合格式：\(detail)"
         }
     }
 }
@@ -138,7 +142,9 @@ public struct LocalBookService: Sendable {
         return configured
     }
 
-    public static let supportedExtensions: Set<String> = ["txt", "epub", "pdf", "cbz", "zip"]
+    public static let supportedExtensions: Set<String> = [
+        "txt", "epub", "pdf", "mobi", "azw", "umd", "cbz", "zip"
+    ]
     public static let comicArchiveExtensions: Set<String> = ["cbz", "zip"]
     /// Flowing-text formats that can be re-exported as a new offline edition.
     public static let editionSourceExtensions: Set<String> = ["txt", "epub"]
@@ -147,8 +153,30 @@ public struct LocalBookService: Sendable {
         url.isFileURL && supportedExtensions.contains(url.pathExtension.lowercased())
     }
 
+    public static func isMOBI(_ url: URL) -> Bool {
+        url.isFileURL && ["mobi", "azw"].contains(url.pathExtension.lowercased())
+    }
+
+    public static func isUMD(_ url: URL) -> Bool {
+        url.isFileURL && url.pathExtension.lowercased() == "umd"
+    }
+
+    /// A `.zip` is treated as an ebook collection only when it contains at
+    /// least one supported, safe ebook entry. Extension alone is never enough.
+    public static func isEbookArchive(_ url: URL) -> Bool {
+        url.isFileURL && url.pathExtension.lowercased() == "zip" && EbookArchiveBook.containsEbook(at: url)
+    }
+
+    /// `.cbz` is always a comic archive. `.zip` is resolved by content:
+    /// ebook collection first, then comic archive. Invalid ZIPs match neither
+    /// and are rejected explicitly by the local reader instead of falling back
+    /// to TXT.
     public static func isComicArchive(_ url: URL) -> Bool {
-        url.isFileURL && comicArchiveExtensions.contains(url.pathExtension.lowercased())
+        guard url.isFileURL else { return false }
+        let ext = url.pathExtension.lowercased()
+        if ext == "cbz" { return true }
+        guard ext == "zip", !isEbookArchive(url) else { return false }
+        return ComicArchiveBook.containsImages(at: url)
     }
 
     public static func isPDF(_ url: URL) -> Bool {
@@ -157,6 +185,22 @@ public struct LocalBookService: Sendable {
 
     public static func isEditionSource(_ url: URL) -> Bool {
         url.isFileURL && editionSourceExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    private enum BinaryKind {
+        case pdf, mobi, umd, comic, ebookArchive
+    }
+
+    private static func binaryKind(for url: URL) -> BinaryKind? {
+        let ext = url.pathExtension.lowercased()
+        switch ext {
+        case "pdf": return .pdf
+        case "mobi", "azw": return .mobi
+        case "umd": return .umd
+        case "cbz": return .comic
+        case "zip": return isEbookArchive(url) ? .ebookArchive : .comic
+        default: return nil
+        }
     }
 
     /// Resolves a persisted local book URL against the current sandbox container.
@@ -202,58 +246,79 @@ public struct LocalBookService: Sendable {
 
     public func loadCover(at url: URL) throws -> Data? {
         guard url.isFileURL else { return nil }
-        let ext = url.pathExtension.lowercased()
-        if ext == "epub" {
+        if url.pathExtension.lowercased() == "epub" {
             try validateFile(url)
             return try EPUBBook(url: url).coverThumbnail()
         }
-        if Self.isPDF(url) {
-            try validateFile(url)
+        if url.pathExtension.lowercased() == "txt" { return nil }
+        guard let kind = Self.binaryKind(for: url) else { return nil }
+        try validateFile(url)
+        switch kind {
+        case .pdf:
             return try PDFBook(url: url).coverThumbnail()
-        }
-        if Self.comicArchiveExtensions.contains(ext) {
-            try validateFile(url)
+        case .mobi:
+            return try MobiBook(url: url).coverThumbnail()
+        case .umd:
+            return try UmdBook(url: url).coverThumbnail()
+        case .comic:
             return try ComicArchiveBook(url: url).coverThumbnail()
+        case .ebookArchive:
+            return nil
         }
-        return nil
     }
 
     public func openFile(at url: URL) throws -> LocalBookImportReport {
         guard Self.supports(url) else { throw LocalBookError.unsupportedFormat }
         let ext = url.pathExtension.lowercased()
+        if ext == "txt" { return try openTextFile(at: url) }
         if ext == "epub" {
             try validateFile(url)
             return try EPUBBook(url: url).report(url: url, originalName: url.lastPathComponent)
         }
-        if Self.isPDF(url) {
-            try validateFile(url)
+        guard let kind = Self.binaryKind(for: url) else { throw LocalBookError.unsupportedFormat }
+        try validateFile(url)
+        switch kind {
+        case .pdf:
             return try PDFBook(url: url).report(url: url, originalName: url.lastPathComponent)
-        }
-        if Self.comicArchiveExtensions.contains(ext) {
-            try validateFile(url)
+        case .mobi:
+            return try MobiBook(url: url).report(url: url, originalName: url.lastPathComponent)
+        case .umd:
+            return try UmdBook(url: url).report(url: url, originalName: url.lastPathComponent)
+        case .comic:
             return try ComicArchiveBook(url: url).report(url: url, originalName: url.lastPathComponent)
+        case .ebookArchive:
+            throw LocalBookError.ebookArchiveRequiresBatchImport
         }
-        return try openTextFile(at: url)
     }
 
     public func importFile(at source: URL, into directory: URL) throws -> LocalBookImportReport {
         guard Self.supports(source) else { throw LocalBookError.unsupportedFormat }
+        if Self.isEbookArchive(source) { throw LocalBookError.ebookArchiveRequiresBatchImport }
         try validateFile(source)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let ext = source.pathExtension.lowercased()
         let destination = directory.appendingPathComponent(UUID().uuidString + "." + ext)
         try FileManager.default.copyItem(at: source, to: destination)
         do {
+            if ext == "txt" {
+                return try textFileReport(data: Data(contentsOf: destination, options: .mappedIfSafe), sourceURL: source, destination: destination)
+            }
             if ext == "epub" {
                 return try EPUBBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
             }
-            if Self.isPDF(destination) {
+            guard let kind = Self.binaryKind(for: destination) else { throw LocalBookError.unsupportedFormat }
+            switch kind {
+            case .pdf:
                 return try PDFBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
-            }
-            if Self.comicArchiveExtensions.contains(ext) {
+            case .mobi:
+                return try MobiBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
+            case .umd:
+                return try UmdBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
+            case .comic:
                 return try ComicArchiveBook(url: destination).report(url: destination, originalName: source.lastPathComponent)
+            case .ebookArchive:
+                throw LocalBookError.ebookArchiveRequiresBatchImport
             }
-            return try textFileReport(data: Data(contentsOf: destination, options: .mappedIfSafe), sourceURL: source, destination: destination)
         } catch {
             try? FileManager.default.removeItem(at: destination)
             throw error
@@ -351,15 +416,29 @@ public struct LocalBookService: Sendable {
                 try validateFile(url)
                 return try .init(chapters: EPUBBook(url: url).chapters(book: book))
             }
-            if Self.isPDF(url) {
-                try validateFile(url)
-                return try .init(chapters: PDFBook(url: url).chapters(book: book))
+            guard let kind = Self.binaryKind(for: url) else {
+                guard ext == "txt" else { throw LocalBookError.unsupportedFormat }
+                return try loadTextChapters(book: book, url: url)
             }
-            if Self.comicArchiveExtensions.contains(ext) {
-                try validateFile(url)
+            try validateFile(url)
+            switch kind {
+            case .pdf:
+                return try .init(chapters: PDFBook(url: url).chapters(book: book))
+            case .mobi:
+                return try .init(chapters: MobiBook(url: url).chapters(book: book))
+            case .umd:
+                return try .init(chapters: UmdBook(url: url).chapters(book: book))
+            case .comic:
                 return try .init(chapters: ComicArchiveBook(url: url).chapters(book: book))
+            case .ebookArchive:
+                throw LocalBookError.ebookArchiveRequiresBatchImport
             }
         }
+        return try loadTextChapters(book: book)
+    }
+
+    private func loadTextChapters(book: Book, url: URL? = nil) throws -> ChapterListReport {
+        if let url, url.pathExtension.lowercased() != "txt" { throw LocalBookError.unsupportedFormat }
         let decoded = try read(book)
         let selectionVolumeState = TxtVolumeState()
         let selectedRule = rule(storedIn: book.tocUrl) ?? TxtTocRuleSelector.select(content: textProbe(decoded.data, encoding: decoded.encoding), rules: effectiveTocRules()) {
@@ -476,27 +555,35 @@ public struct LocalBookService: Sendable {
     }
 
     public func openTextSession(for book: Book) throws -> TextBookSession {
+        guard let url = Self.resolveLocalFileURL(for: book.bookUrl),
+              url.pathExtension.lowercased() == "txt" else { throw LocalBookError.unsupportedFormat }
         let decoded = try read(book)
         return TextBookSession(data: decoded.data, encoding: decoded.encoding)
     }
 
     public func loadContent(book: Book, chapter: BookChapter) throws -> ChapterContentReport {
-        if let url = Self.resolveLocalFileURL(for: book.bookUrl) {
-            let ext = url.pathExtension.lowercased()
-            if ext == "epub" {
-                try validateFile(url)
-                return try EPUBBook(url: url).content(chapter: chapter)
-            }
-            if Self.isPDF(url) {
-                try validateFile(url)
+        guard let url = Self.resolveLocalFileURL(for: book.bookUrl) else { throw LocalBookError.missingFile }
+        let ext = url.pathExtension.lowercased()
+        if ext == "epub" {
+            try validateFile(url)
+            return try EPUBBook(url: url).content(chapter: chapter)
+        }
+        if ext != "txt" {
+            guard let kind = Self.binaryKind(for: url) else { throw LocalBookError.unsupportedFormat }
+            try validateFile(url)
+            switch kind {
+            case .pdf:
                 return try PDFBook(url: url).content(book: book, chapter: chapter)
-            }
-            if Self.comicArchiveExtensions.contains(ext) {
-                try validateFile(url)
+            case .mobi:
+                return try MobiBook(url: url).content(book: book, chapter: chapter)
+            case .umd:
+                return try UmdBook(url: url).content(book: book, chapter: chapter)
+            case .comic:
                 return try ComicArchiveBook(url: url).content(book: book, chapter: chapter)
+            case .ebookArchive:
+                throw LocalBookError.ebookArchiveRequiresBatchImport
             }
         }
-        guard let url = Self.resolveLocalFileURL(for: book.bookUrl) else { throw LocalBookError.missingFile }
         try validateFile(url)
         let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let start = max(Int(chapter.start ?? 0), 0)

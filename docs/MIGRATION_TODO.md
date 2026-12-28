@@ -24,7 +24,7 @@ Android 路径以固定提交 `8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c` 下 `ap
 
 | ID | 优先级 | Android 源码 | Swift 源码 | 问题与已实施方案 | 状态 / 验证 |
 | --- | --- | --- | --- | --- | --- |
-| NET-001 | P1 | model/webBook/BookChapterList.kt:147 | Book/NetworkBookService.swift、RuleEngine/JavaScriptRuleEvaluator.swift | formatJs 原有编辑入口无执行；按去重后的目录顺序共享 gInt 执行，单项异常/无值/超限保留原名并诊断 | 已验证：目录脚本、状态共享、异常/无值/长度上限；执行中取消仍见 NET-009 |
+| NET-001 | P1 | model/webBook/BookChapterList.kt:147 | Book/NetworkBookService.swift、RuleEngine/JavaScriptRuleEvaluator.swift | formatJs 原有编辑入口无执行；按去重后的目录顺序共享 gInt 执行，单项异常/无值/超限保留原名并诊断 | 已验证：目录脚本、状态共享、异常/无值/长度上限；执行中取消/超时保护及边界见 NET-009 |
 | NET-002 | P1 | model/webBook/BookChapterList.kt:127、utils/StringExtensions.kt:76 | Book/NetworkBookService.swift | 修正 reverseToc、重复 URL 的保留顺序、isVolume/isVip/isPay 非空真假语义 | 已验证：目录反转/去重/真假值参数化回归 |
 | NET-003 | P1 | model/webBook/BookInfo.kt:65 | Book/NetworkBookService.swift | canReName 未生效且字段上下文滞后；保留非空搜索书名作者，显式允许才改名，逐字段同步 book | 已验证：保持/改名/补空/详情字段上下文回归 |
 | NET-004 | P1 | model/webBook/BookChapterList.kt:229 | Book/NetworkBookService.swift | 目录项未注入 chapter，变量与字段执行顺序不同；补全 name→url→updateTime→卷→VIP→付费链 | 已验证：章节字段依赖和变量顺序回归 |
@@ -56,17 +56,17 @@ Android 路径以固定提交 `8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c` 下 `ap
 | --- | --- | --- | --- | --- | --- |
 | NET-007 | P1 | model/webBook/WebBook.kt:270 | Domain/BookSourceRules.swift、Book/BookUpdateCoordinator.swift | preUpdateJs 原有字段/入口无执行；接入详情补全、同步refreshTocUrl/reGetBook、字段/变量回写与地址变更协调保存 | 已验证：65 项更新/缓存/书架/详情定向回归；新增完整脚本桥、同步刷新/精确重搜、身份变更原子提交及失败保持旧状态；已纳入第二轮完整508项及iOS29项回归 |
 | NET-008 | P1 | model/webBook/WebBook.kt:415 | Book/NetworkBookService.swift、Networking/HTTPClient.swift | webJs 返回值/空值重试、sourceRegex 观察、POST HTML、异常取消接入；UA用于整个WK实例 | 已验证：完整508项、iOS29项（含4项真实WK及UA）通过；资源观察有明确平台边界 |
-| NET-009 | P1 | 仓库根 modules/rhino/src/main/java/com/script/rhino/{RhinoScriptEngine.kt:327,340,RhinoContext.kt} | RuleEngine/JavaScriptRuleEvaluator.swift、RuleExecutionWorker | Android 每万条指令观察取消；iOS 已补规则分支/native调用/提交边界取消，但不能保证复杂JS或单次正则执行中取消/硬超时；需统一引擎级可中断方案 | 已定位平台适配差距；不声称超时已解决 |
+| NET-009 | P1 | 仓库根 modules/rhino/src/main/java/com/script/rhino/{RhinoScriptEngine.kt:327,340,RhinoContext.kt} | RuleEngine/JavaScriptRuleEvaluator.swift、RuleEngine/RegexEvaluator.swift、RuleEngine/RuleEngine.swift（RuleExecutionWorker） | Android 每万条指令观察取消；iOS 原先仅覆盖规则分支/native调用/提交边界，本轮补统一引擎级硬超时、协作取消、超时通道隔离与超时线程退休，接入 JS/Regex 调用 | 已修改/待验证：引擎级硬超时/取消/超时通道隔离与线程退休源码完成；不能保证正在执行的任意单个 JS opcode 或单次正则可被强制终止；仅 Windows 静态检查，待 macOS/CI/真机验证 |
 | NET-010 | P2 | model/webBook/WebBook.kt:198、296、395 | NetworkBookService.swift、SearchBook.swift | 缺 infoHtml/tocHtml 缓存复用，打开详情仍重复请求；设计响应生命周期/失效策略后迁移 | 已定位，未实现/未验证 |
 | NET-011 | P1 | model/webBook/BookContent.kt:136 | NetworkBookService.swift、Reader/* | 音视频副文 URL 下载及歌词/弹幕处理缺失，当前只保留原值；须结合完整媒体模块迁移 | 已修改/待验证：非文本 subContent 以 http 开头时按 URL 拉取并写入歌词/弹幕，失败保留原值并记录诊断；仅静态检查，待 CI/真机验证 |
 | NET-012 | P2 | model/webBook/BookContent.kt:183 | NetworkBookService.swift、ReaderViewModel.swift、BookChapterRepository.swift | 正文 title 仅临时显示，未回写章节仓库/标题图；需明确标题来源和缓存更新事务 | 已修改/待验证：正文 title 规则拆分末尾图片 URL，章节仓库原子更新标题/标题图，缓存与离线副本保留字段并在阅读页标题下渲染；仅静态检查，待 CI/真机验证 |
 | NET-013 | P1 | ui/book/read/ReadBookActivity.kt:1289、model/SourceCallBack.kt | Reader/*、RuleEngine/JavaScriptRuleEvaluator.swift | payAction/callBackJs 缺少完整入口/业务桥接；先追踪认证、操作结果和生命周期 | 已修改/待验证：callBackJs/callBackBtn/callBackBook/callBackSource 与 payAction 服务及详情/阅读/听书入口已在本地提交（4e3ab27、2e7ab8a）补齐；仅静态检查，待 CI/真机验证 |
 | SHELF-008 | P1 | data/entities/Book.kt、data/dao/BookDao.kt | Domain/LibraryModels.swift、BookLibraryModel.swift | Android type 是位标志，iOS 存 sourceType；音视频/更新失败/临时书系统分组未等价，禁止直接套掩码 | 已修改/待验证：保留 Android type 位标志并兼容旧 sourceType/legacyTypeFlags，推导文本/音频/漫画/更新失败/系统分组；仅静态检查，待 CI/真机验证 |
 | SHELF-009 | P2 | ui/main/MainViewModel.kt、data/entities/Book.kt simulatedTotalChapterNum | BookUpdateCoordinator.swift、BookLibraryModel.swift | 模拟阅读、更新失败状态/回调等仍缺失；与 NET-007/013 协同检查 | 已定位，未实现/未验证 |
-| SEARCH-006 | P1 | ui/main/explore/ExploreAdapter.kt（动态分类控件及 infoMap） | Domain/ExploreKind.swift、Explore/ExploreSourceViewModel.swift | text/button/select 等动态发现控件被过滤，只支持 URL；需要实际状态/变量/请求交互迁移 | 已定位，未实现/未验证 |
+| SEARCH-006 | P1 | ui/main/explore/ExploreAdapter.kt（动态分类控件及 infoMap） | Domain/ExploreKind.swift、Explore/BookExploreService.swift、ExploreSourceViewModel.swift、ExploreView.swift | text/button/toggle/select 等动态发现控件曾被过滤为只支持 URL；本轮补动态控件解析、状态/变量/InfoMap 与请求交互、发现页上下文菜单、reload 保留当前 InfoMap 并清 kinds 缓存及 LRU 清理 | 已修改/待验证：动态发现控件、上下文菜单、InfoMap reload、kinds 缓存/清理源码完成；仅 Windows 静态检查，待 macOS/CI/真机验证 |
 | SEARCH-007 | P2 | help/book/BookHelp.kt formatBookName/formatBookAuthor、model/webBook/BookList.kt | BookSearchService.swift、BookExploreService.swift、NetworkBookService.swift | 书名/作者/字数格式化尚未逐项对齐；不能只用名称清理猜测等价 | 待完整追踪/未验证 |
 | RSS-004 | P1 | model/analyzeRule/AnalyzeRule.kt evalJS | RuleEngine/RuleEngine.swift、JavaScriptRuleEvaluator.swift、RSSService.swift | 补真实rssArticle字段/变量对象，贯通请求与正文规则；持久化绑定原条目身份避免串改 | 已验证：101 项定向与 1 项异常回归；真实文章/变量对象、请求→正文→持久化贯通，原条目主键固定；已纳入第二轮完整508项及iOS29项回归 |
-| AUDIT-REMAINING | P1 | 见 MIGRATION_AUDIT.md 对应表 | 见 MIGRATION_AUDIT.md 对应表 | 本地格式、媒体、书源登录、订阅、备份/远程服务、全文规则引擎、设置等还需真实调用链审计 | 未完成，不属于本轮“已验证”范围 |
+| AUDIT-REMAINING | P1 | 见 MIGRATION_AUDIT.md 对应表 | 见 MIGRATION_AUDIT.md 对应表 | 本地格式、媒体、书源登录、订阅、备份/远程服务、全文规则引擎、设置等仍需真实调用链审计 | 未完成运行验证：本轮仅 Windows 静态检查；仍需 macOS/CI/真机完成真实调用链验证，不声称已系统级验证 |
 
 ## 第二轮追加条目
 
@@ -87,4 +87,4 @@ Android 路径以固定提交 `8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c` 下 `ap
 | RSS-006 | P1 | model/analyzeRule/AnalyzeRule.kt:290–360 | RuleEngine/JavaScriptRuleEvaluator.swift | 嵌套规则原先捕获旧context且丢弃修改；复用同步核心，补四种提取入口、最新状态、逐项替换、取消与异常传播 | 已验证：大栈有限线程池、异常重入保护、逐项替换/取消/嵌套回写，定向101项及完整508项/iOS29项通过；只读元素接口有限 |
 
 | RULE-001 | P2 | model/analyzeRule/AnalyzeRule.kt getElement/getElements、Jsoup 元素调用 | RuleEngine/JavaScriptRuleEvaluator.swift 元素包装 | 已补读取接口，完整可变DOM/全部Jsoup方法尚未迁移；逐方法追踪实际书源用法后扩展，不能用现有包装宣称完整Jsoup等价 | 已定位/未实现部分/未验证 |
-| LOCAL-006 | P1 | model/localBook/LocalBook.kt getChapterList/importArchiveFile | LocalBook/LocalBookService.swift、LocalBook/PDFBook.swift、Book/ChapterImages.swift | Android PDF/MOBI/UMD/压缩包格式中，PDF 已补导入/封面/按 10 页/章分段目录/按页渲染/图片阅读链/系统打开与导出限制；MOBI/UMD/压缩包仍未迁移 | 已修改/待验证：PDF 全链路源码完成，MOBI/UMD/压缩包仍不支持；仅静态检查，待 CI/真机验证 |
+| LOCAL-006 | P1 | model/localBook/LocalBook.kt getChapterList/importArchiveFile | LocalBook/LocalBookService.swift、LocalBook/PDFBook.swift、LocalBook/MobiBook.swift、LocalBook/UmdBook.swift、LocalBook/EbookArchiveBook.swift、Book/ChapterImages.swift | Android PDF/MOBI/UMD/压缩包格式：补齐 PDF、MOBI/AZW、UMD、电子书 ZIP 与漫画 ZIP 的导入/封面/目录/正文；PDF/MOBI 图片链已接入；.cbz 恒为漫画，.zip 先判断电子书再判断漫画，无效 ZIP 不回退 TXT，电子书 ZIP 单本入口要求批量导入 | 已修改/待验证：PDF/MOBI/AZW/UMD/电子书 ZIP/漫画 ZIP 源码已补；明确不支持 AZW3/KF8、HUFF/CDIC、DRM、RAR/7z；仅 Windows 静态检查，待 macOS/CI/真机验证 |

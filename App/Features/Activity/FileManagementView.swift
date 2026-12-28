@@ -153,7 +153,7 @@ struct FileManagementView: View {
     private var importAndRenameView: some View {
         fileList
         .readingLocalBookFileImporter(isPresented: $importsFile) { files in
-            if files.count >= 2 && files.allSatisfy({ LocalBookService.isComicArchive($0.url) }) {
+            if files.count >= 2 && files.allSatisfy({ LocalBookService.isComicArchive($0.url) && !LocalBookService.isEbookArchive($0.url) }) {
                 pendingImportReview = files
             } else {
                 Task { await model.importFiles(files, library: library) }
@@ -234,7 +234,7 @@ struct FileManagementView: View {
         }
         Section("文件") {
             if displayedFiles.isEmpty {
-                ReadingUnavailableView(query.isEmpty ? "还没有本地文件" : "没有匹配的文件", systemImage: "doc.text", description: Text("可从系统“文件”导入 TXT、EPUB、PDF 或 CBZ / ZIP 漫画包，文件会复制到应用中。"))
+                ReadingUnavailableView(query.isEmpty ? "还没有本地文件" : "没有匹配的文件", systemImage: "doc.text", description: Text("可从系统“文件”导入 TXT、EPUB、PDF、MOBI、AZW、UMD、电子书 ZIP 或 CBZ / 漫画 ZIP，文件会复制到应用中。"))
                 Button("导入本地书 / 漫画", systemImage: "plus") { importsFile = true }
                     .foregroundStyle(ReadingTheme.accent)
             }

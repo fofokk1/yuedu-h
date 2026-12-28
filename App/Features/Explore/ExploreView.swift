@@ -1,9 +1,16 @@
 import SwiftUI
+#if SWIFT_PACKAGE
+import LegadoCore
+#endif
 
 struct ExploreView: View {
     @EnvironmentObject private var sourceLibrary: SourceLibraryModel
     @Environment(\.colorScheme) private var colorScheme
     @State private var presentedExploreSource: BookSource?
+    @State private var editingSource: BookSource?
+    @State private var searchSource: BookSource?
+    @State private var loginSource: BookSource?
+    @State private var pendingDeletion: BookSource?
 
     private var exploreEntries: [SourceCatalogIndex.Entry] {
         sourceLibrary.catalogIndex.exploreEntries
@@ -30,6 +37,32 @@ struct ExploreView: View {
                                     ExploreSourceRow(entry: entry, position: index)
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    if let source = sourceLibrary.source(id: entry.id) {
+                                        Button("搜索此书源", systemImage: "magnifyingglass") {
+                                            searchSource = source
+                                        }
+                                        Button("刷新并清缓存", systemImage: "arrow.clockwise") {
+                                            BookExploreService.clearKindsCache(for: source.id)
+                                            presentedExploreSource = source
+                                        }
+                                        Button("置顶", systemImage: "arrow.up.to.line") {
+                                            Task { await sourceLibrary.pinToTop(sourceID: source.id) }
+                                        }
+                                        Button("编辑", systemImage: "square.and.pencil") {
+                                            editingSource = source
+                                        }
+                                        if source.offersLogin {
+                                            Button("登录", systemImage: "person.crop.circle") {
+                                                loginSource = source
+                                            }
+                                        }
+                                        Divider()
+                                        Button("删除", systemImage: "trash", role: .destructive) {
+                                            pendingDeletion = source
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -60,6 +93,38 @@ struct ExploreView: View {
             if let source = presentedExploreSource {
                 ExploreSourceView(source: source)
             }
+        }
+        .readingNavigationDestination(isPresented: Binding(
+            get: { searchSource != nil },
+            set: { if !$0 { searchSource = nil } }
+        )) {
+            if let source = searchSource {
+                SearchView(fixedSource: source)
+            }
+        }
+        .sheet(item: $editingSource) { source in
+            SourceEditorView(source: source)
+                .environmentObject(sourceLibrary)
+        }
+        .sheet(item: $loginSource) { source in
+            SourceLoginView(source: source)
+        }
+        .confirmationDialog(
+            "删除书源？",
+            isPresented: Binding(
+                get: { pendingDeletion != nil },
+                set: { if !$0 { pendingDeletion = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDeletion
+        ) { source in
+            Button("删除「\(source.bookSourceName)」", role: .destructive) {
+                pendingDeletion = nil
+                Task { await sourceLibrary.remove(sourceIDs: [source.id]) }
+            }
+            Button("取消", role: .cancel) { pendingDeletion = nil }
+        } message: { _ in
+            Text("只删除这个书源，已加入书架的书不受影响。")
         }
         .navigationBarHidden(true)
     }
@@ -432,7 +497,10 @@ private struct ExploreSourceView: View {
             ReadingWebBrowser(url: page.url, close: { websitePage = nil }).ignoresSafeArea()
         }
         .onReceive(NotificationCenter.default.publisher(for: .sourceLoginUpdated)) { event in
-            if event.object as? String == model.source.id { Task { await model.reload() } }
+            if event.object as? String == model.source.id {
+                BookExploreService.clearKindsCache(for: model.source.id)
+                Task { await model.reload() }
+            }
         }
         .task { await model.load() }
         .refreshable { await model.reload() }

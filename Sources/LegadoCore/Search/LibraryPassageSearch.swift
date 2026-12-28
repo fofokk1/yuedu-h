@@ -58,14 +58,17 @@ public actor LibraryPassageSearch {
         directories[book.id] = chapters
         let local = LocalBookService.live()
         let url = LocalBookService.resolveLocalFileURL(for: book.bookUrl) ?? URL(string: book.bookUrl)
+        let localExtension = book.origin == "local" ? url?.pathExtension.lowercased() : nil
         if book.isImage
             || (book.origin == "local" && url.map(LocalBookService.isComicArchive) == true)
             || (book.origin == "local" && url.map(LocalBookService.isPDF) == true) {
             return
         }
-        let epub = try book.origin == "local" && url?.isFileURL == true && url?.pathExtension.lowercased() == "epub"
-            ? url.map { try EPUBBook(url: $0) } : nil
-        let textSession = try epub == nil && book.origin == "local" ? local.openTextSession(for: book) : nil
+        // A non-comic ZIP is either an ebook collection (imported as individual
+        // books) or an invalid archive. It must never enter the TXT path.
+        if localExtension == "zip" { return }
+        let epub = localExtension == "epub" ? url.map { try EPUBBook(url: $0) } : nil
+        let textSession = localExtension == "txt" && epub == nil ? try local.openTextSession(for: book) : nil
         let applicable = offlineCopy != nil || book.readConfig?.useReplaceRule == false ? [] : ContentSanitizer.applicableRules(rules, for: book)
         let sanitizer = ContentSanitizer()
         var batch: [(offset: Int, title: String, body: String)] = []

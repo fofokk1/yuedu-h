@@ -352,6 +352,18 @@ public actor LegadoDatabase {
         }
     }
 
+    public func replaceBooksAndChapters(
+        _ books: [Book],
+        chaptersByBookURL: [String: [BookChapter]]
+    ) throws {
+        try transaction {
+            try writeBooks(books)
+            for bookURL in chaptersByBookURL.keys.sorted() {
+                try writeChapters(chaptersByBookURL[bookURL] ?? [], bookURL: bookURL)
+            }
+        }
+    }
+
     public func loadBookmarks() throws -> [Bookmark] {
         try load("SELECT payload FROM bookmarks ORDER BY time", as: Bookmark.self)
     }
@@ -1536,7 +1548,7 @@ public actor SQLiteBookSourceRepository: BookSourceRepository {
     }
 }
 
-public actor SQLiteBookRepository: SourceSwitchBookRepository {
+public actor SQLiteBookRepository: BatchBookChapterRepository {
     private let database: LegadoDatabase
     private let legacyFileURL: URL?
     public init(database: LegadoDatabase, legacyFileURL: URL? = nil) {
@@ -1553,6 +1565,12 @@ public actor SQLiteBookRepository: SourceSwitchBookRepository {
     }
     public func saveSourceSwitch(_ books: [Book], chapters: [BookChapter], bookURL: String) async throws {
         try await database.replaceBooksAndChapters(books, chapters: chapters, bookURL: bookURL)
+    }
+    public func saveBooksAndChapters(
+        _ books: [Book],
+        chaptersByBookURL: [String: [BookChapter]]
+    ) async throws {
+        try await database.replaceBooksAndChapters(books, chaptersByBookURL: chaptersByBookURL)
     }
 }
 

@@ -58,10 +58,13 @@ struct LocalBookDetailView: View {
                     Text(book.name).font(.title2.bold())
                     if !book.author.isEmpty { Text(book.author).font(.subheadline).foregroundStyle(.secondary) }
                     HStack {
-                        let ext = URL(string: book.bookUrl)?.pathExtension.uppercased() ?? "TXT"
+                        let url = URL(string: book.bookUrl)
+                        let ext = url?.pathExtension.uppercased() ?? "TXT"
                         if ext == "PDF" {
                             StatusPill(text: "本地 PDF", systemImage: "doc.richtext.fill")
-                        } else if ["CBZ", "ZIP"].contains(ext) || book.type == 2 {
+                        } else if ext == "CBZ"
+                            || (ext == "ZIP" && url.map(LocalBookService.isComicArchive) == true)
+                            || (book.type == 2 && ext != "PDF") {
                             StatusPill(text: "本地漫画 \(ext)", systemImage: "photo.on.rectangle.angled")
                         } else {
                             StatusPill(text: "本地 \(ext)", systemImage: "doc.text.fill")

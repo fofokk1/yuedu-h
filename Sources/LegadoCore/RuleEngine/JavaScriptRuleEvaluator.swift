@@ -58,7 +58,8 @@ public struct RuleExecutionContext: Sendable {
 }
 
 /// Carries cancellation across the synchronous worker and all nested rules.
-/// It checks cooperative boundaries; it cannot interrupt a running JS opcode.
+/// Cooperative boundaries let a running bridge stop early; the worker's
+/// deadline also releases the caller when an opcode cannot be interrupted.
 final class RuleExecutionCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -95,6 +96,14 @@ final class RuleExecutionCancellation: @unchecked Sendable {
     }
 }
 
+struct RuleExecutionTimeoutError: Error, LocalizedError, Sendable {
+    var milliseconds: Int
+
+    var errorDescription: String? {
+        "规则或脚本执行超时（\(milliseconds) ms）；调用方已停止等待，超时通道已隔离"
+    }
+}
+
 public struct JavaScriptRuleResult: Sendable {
     public var value: JSONValue
     public var variables: [String: String]
@@ -103,42 +112,146 @@ public struct JavaScriptRuleResult: Sendable {
 
 /// JavaScript's synchronous network bridges can block. Keep those calls off
 /// Swift's cooperative executor and off shared actors such as the cookie policy.
+/// Each job has a hard deadline. A timeout releases the caller immediately and
+/// retires the occupied lane, because JavaScriptCore cannot interrupt an opcode.
 enum RuleExecutionWorker {
-    private static let rulePool = RuleExecutionThreadPool(namePrefix: "Legado.RuleWorker")
-    private static let scriptPool = RuleExecutionThreadPool(namePrefix: "Legado.ScriptWorker")
+    static let defaultTimeout: TimeInterval = 300
+    static let updateTimeout: TimeInterval = 60
+
+    private static let rulePool = RuleExecutionThreadPool(namePrefix: "Legado.RuleWorker", kind: "rule")
+    private static let scriptPool = RuleExecutionThreadPool(namePrefix: "Legado.ScriptWorker", kind: "script")
+    private static let regexPool = RuleExecutionThreadPool(namePrefix: "Legado.RegexWorker", kind: "regex")
 
     static var isCurrentWorker: Bool { RuleExecutionThreadPool.isCurrentWorker }
 
-    static func run<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
-        try Task.checkCancellation()
-        let result = try await withCheckedThrowingContinuation { continuation in
-            scriptPool.submit { continuation.resume(with: Result { try operation() }) }
-        }
-        try Task.checkCancellation()
-        return result
+    static func run<Value: Sendable>(
+        timeout: TimeInterval? = nil,
+        cancellation: RuleExecutionCancellation? = nil,
+        timeoutError: (@Sendable () -> Error)? = nil,
+        _ operation: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        let seconds = normalizedTimeout(timeout)
+        return try await performAsync(
+            pool: scriptPool,
+            timeout: seconds,
+            cancellation: cancellation,
+            timeoutError: timeoutError ?? {
+                RuleExecutionTimeoutError(milliseconds: timeoutMilliseconds(seconds))
+            },
+            operation: operation
+        )
     }
 
-    static func runRule<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
-        try Task.checkCancellation()
-        let result = try await withCheckedThrowingContinuation { continuation in
-            rulePool.submit { continuation.resume(with: Result { try operation() }) }
-        }
-        try Task.checkCancellation()
-        return result
+    static func runRule<Value: Sendable>(
+        timeout: TimeInterval? = nil,
+        cancellation: RuleExecutionCancellation? = nil,
+        timeoutError: (@Sendable () -> Error)? = nil,
+        _ operation: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        let seconds = normalizedTimeout(timeout)
+        return try await performAsync(
+            pool: rulePool,
+            timeout: seconds,
+            cancellation: cancellation,
+            timeoutError: timeoutError ?? {
+                RuleExecutionTimeoutError(milliseconds: timeoutMilliseconds(seconds))
+            },
+            operation: operation
+        )
     }
 
-    static func nestedRule<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) throws -> Value {
+    /// Backtracking NSRegularExpression calls run on dedicated lanes. The
+    /// caller waits only until the deadline, so a catastrophic match cannot
+    /// pin a rule worker or a Swift cooperative thread indefinitely.
+    static func runRegexSync<Value: Sendable>(
+        timeoutMilliseconds: Int64,
+        cancellation: RuleExecutionCancellation? = nil,
+        timeoutError: @escaping @Sendable () -> Error,
+        _ operation: @escaping @Sendable () throws -> Value
+    ) throws -> Value {
+        if RuleExecutionThreadPool.isCurrentRegexWorker { return try operation() }
+        let milliseconds = max(1, min(timeoutMilliseconds, 60_000))
+        return try performSync(
+            pool: regexPool,
+            timeout: TimeInterval(milliseconds) / 1_000,
+            cancellation: cancellation,
+            timeoutError: timeoutError,
+            operation: operation
+        )
+    }
+
+    static func nestedRule<Value: Sendable>(
+        timeout: TimeInterval? = nil,
+        cancellation: RuleExecutionCancellation? = nil,
+        _ operation: @escaping @Sendable () throws -> Value
+    ) throws -> Value {
         if RuleExecutionThreadPool.isCurrentWorker { return try operation() }
-        let ready = DispatchSemaphore(value: 0)
-        let lock = NSLock()
-        nonisolated(unsafe) var output: Result<Value, Error>?
-        rulePool.submit {
-            let result = Result { try operation() }
-            lock.withLock { output = result }
-            ready.signal()
+        let seconds = normalizedTimeout(timeout)
+        return try performSync(
+            pool: rulePool,
+            timeout: seconds,
+            cancellation: cancellation,
+            timeoutError: { RuleExecutionTimeoutError(milliseconds: timeoutMilliseconds(seconds)) },
+            operation: operation
+        )
+    }
+
+    private static func performAsync<Value: Sendable>(
+        pool: RuleExecutionThreadPool,
+        timeout: TimeInterval,
+        cancellation: RuleExecutionCancellation?,
+        timeoutError: @escaping @Sendable () -> Error,
+        operation: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        let box = RuleExecutionAbandonBox()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                let attempt = RuleExecutionAttempt(
+                    operation: operation,
+                    pool: pool,
+                    cancellation: cancellation,
+                    timeoutError: timeoutError,
+                    completion: { result in continuation.resume(with: result) }
+                )
+                box.install { error in attempt.abandon(error) }
+                attempt.start(timeout: timeout)
+            }
+        } onCancel: {
+            box.abandon(CancellationError())
         }
-        ready.wait()
-        return try lock.withLock { try output!.get() }
+    }
+
+    private static func performSync<Value: Sendable>(
+        pool: RuleExecutionThreadPool,
+        timeout: TimeInterval,
+        cancellation: RuleExecutionCancellation?,
+        timeoutError: @escaping @Sendable () -> Error,
+        operation: @escaping @Sendable () throws -> Value
+    ) throws -> Value {
+        let resultBox = RuleExecutionSyncResult<Value>()
+        let attempt = RuleExecutionAttempt(
+            operation: operation,
+            pool: pool,
+            cancellation: cancellation,
+            timeoutError: timeoutError,
+            completion: { resultBox.complete($0) }
+        )
+        attempt.start(timeout: timeout)
+        if let result = resultBox.wait(timeout: timeout + 0.5) { return try result.get() }
+        let error = timeoutError()
+        attempt.abandon(error)
+        throw error
+    }
+
+    private static func normalizedTimeout(_ timeout: TimeInterval?) -> TimeInterval {
+        let value = timeout ?? defaultTimeout
+        guard value.isFinite, value > 0 else { return defaultTimeout }
+        return min(max(value, 0.001), 3_600)
+    }
+
+    private static func timeoutMilliseconds(_ timeout: TimeInterval) -> Int {
+        max(1, Int((timeout * 1_000).rounded()))
     }
 
     static func withVirtualMachine<Value>(_ operation: (JSVirtualMachine) throws -> Value) rethrows -> Value {
@@ -150,8 +263,191 @@ enum RuleExecutionWorker {
     }
 }
 
+private final class RuleExecutionAbandonBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable (Error) -> Void)?
+    private var pendingError: Error?
+
+    func install(_ handler: @escaping @Sendable (Error) -> Void) {
+        let pending = lock.withLock { () -> Error? in
+            if let pendingError {
+                self.pendingError = nil
+                return pendingError
+            }
+            self.handler = handler
+            return nil
+        }
+        if let pending { handler(pending) }
+    }
+
+    func abandon(_ error: Error) {
+        let handler = lock.withLock { () -> (@Sendable (Error) -> Void)? in
+            if let handler {
+                self.handler = nil
+                return handler
+            }
+            if pendingError == nil { pendingError = error }
+            return nil
+        }
+        handler?(error)
+    }
+}
+
+private final class RuleExecutionSyncResult<Value: Sendable>: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var stored: Result<Value, Error>?
+
+    func complete(_ result: Result<Value, Error>) {
+        let shouldSignal: Bool = lock.withLock {
+            guard stored == nil else { return false }
+            stored = result
+            return true
+        }
+        if shouldSignal { semaphore.signal() }
+    }
+
+    func wait(timeout: TimeInterval) -> Result<Value, Error>? {
+        _ = semaphore.wait(timeout: .now() + timeout)
+        return lock.withLock { stored }
+    }
+}
+
+private protocol RuleExecutionRunnable: AnyObject, Sendable {
+    func begin(workerToken: UUID) -> Bool
+    func execute()
+}
+
+/// One attempt owns its continuation exactly once. Timing out or cancelling
+/// closes that attempt immediately; a late return from the operation is dropped
+/// because the occupied worker lane has already been retired and replaced.
+private final class RuleExecutionAttempt<Value: Sendable>: RuleExecutionRunnable, @unchecked Sendable {
+    private enum Phase { case queued, running }
+
+    private let operation: @Sendable () throws -> Value
+    private weak var pool: RuleExecutionThreadPool?
+    private let cancellation: RuleExecutionCancellation?
+    private let timeoutError: @Sendable () -> Error
+    private let lock = NSLock()
+    private var completion: (@Sendable (Result<Value, Error>) -> Void)?
+    private var cancellationToken: UUID?
+    private var timeoutWorkItem: DispatchWorkItem?
+    private var phase = Phase.queued
+    private var workerToken: UUID?
+    private var terminal = false
+
+    init(
+        operation: @escaping @Sendable () throws -> Value,
+        pool: RuleExecutionThreadPool,
+        cancellation: RuleExecutionCancellation?,
+        timeoutError: @escaping @Sendable () -> Error,
+        completion: @escaping @Sendable (Result<Value, Error>) -> Void
+    ) {
+        self.operation = operation
+        self.pool = pool
+        self.cancellation = cancellation
+        self.timeoutError = timeoutError
+        self.completion = completion
+    }
+
+    deinit {
+        if let cancellationToken { cancellation?.removeHandler(cancellationToken) }
+        timeoutWorkItem?.cancel()
+    }
+
+    func start(timeout: TimeInterval) {
+        let cancellationToken = cancellation?.addHandler { [weak self] in
+            self?.abandon(CancellationError())
+        }
+        let timeoutWorkItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.abandon(self.timeoutError())
+        }
+        let shouldStart: Bool = lock.withLock {
+            guard !terminal else { return false }
+            self.cancellationToken = cancellationToken
+            self.timeoutWorkItem = timeoutWorkItem
+            return true
+        }
+        guard shouldStart else {
+            if let cancellationToken { cancellation?.removeHandler(cancellationToken) }
+            timeoutWorkItem.cancel()
+            return
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutWorkItem)
+        pool?.submit(self)
+    }
+
+    func begin(workerToken: UUID) -> Bool {
+        lock.withLock {
+            guard !terminal else { return false }
+            phase = .running
+            self.workerToken = workerToken
+            return true
+        }
+    }
+
+    func execute() {
+        finish(Result { try operation() })
+    }
+
+    func abandon(_ error: Error) {
+        typealias Pending = (
+            completion: (@Sendable (Result<Value, Error>) -> Void)?,
+            cancellationToken: UUID?,
+            workItem: DispatchWorkItem?,
+            workerToken: UUID?
+        )
+        let pending: Pending = lock.withLock {
+            guard !terminal else { return (nil, nil, nil, nil) }
+            terminal = true
+            let completion = self.completion
+            self.completion = nil
+            let token = self.cancellationToken
+            self.cancellationToken = nil
+            let workItem = self.timeoutWorkItem
+            self.timeoutWorkItem = nil
+            let worker = phase == .running ? self.workerToken : nil
+            self.workerToken = nil
+            return (completion, token, workItem, worker)
+        }
+        guard let completion = pending.completion else { return }
+        pending.workItem?.cancel()
+        if let token = pending.cancellationToken { cancellation?.removeHandler(token) }
+        if let worker = pending.workerToken { pool?.retireWorker(worker) }
+        completion(.failure(error))
+        cancellation?.cancel()
+    }
+
+    private func finish(_ result: Result<Value, Error>) {
+        typealias Pending = (
+            completion: (@Sendable (Result<Value, Error>) -> Void)?,
+            cancellationToken: UUID?,
+            workItem: DispatchWorkItem?
+        )
+        let pending: Pending = lock.withLock {
+            guard !terminal else { return (nil, nil, nil) }
+            terminal = true
+            let completion = self.completion
+            self.completion = nil
+            let token = self.cancellationToken
+            self.cancellationToken = nil
+            let workItem = self.timeoutWorkItem
+            self.timeoutWorkItem = nil
+            self.workerToken = nil
+            return (completion, token, workItem)
+        }
+        guard let completion = pending.completion else { return }
+        pending.workItem?.cancel()
+        if let token = pending.cancellationToken { cancellation?.removeHandler(token) }
+        completion(result)
+    }
+}
+
 /// SwiftSoup and nested JSC calls need more stack than GCD's small default.
-/// A fixed pool bounds memory/thread growth; nested calls reuse their worker.
+/// A fixed number of active lanes bounds ordinary memory usage. A lane that
+/// times out while executing is retired and replaced immediately; the old
+/// thread exits when its uninterruptible opcode eventually returns.
 private final class RuleExecutionThreadPool: @unchecked Sendable {
     private final class WorkerVMState {
         var virtualMachine: JSVirtualMachine?
@@ -160,10 +456,12 @@ private final class RuleExecutionThreadPool: @unchecked Sendable {
     }
 
     private static let marker = "Legado.RuleExecutionWorker"
+    private static let kindKey = "Legado.RuleExecutionWorker.Kind"
     private static let vmStateKey = "Legado.RuleExecutionWorker.VMState"
     private static let vmRecycleThreshold = 24
 
     static var isCurrentWorker: Bool { Thread.current.threadDictionary[marker] as? Bool == true }
+    static var isCurrentRegexWorker: Bool { Thread.current.threadDictionary[kindKey] as? String == "regex" }
 
     static func withVirtualMachine<Value>(_ operation: (JSVirtualMachine) throws -> Value) rethrows -> Value {
         guard let state = Thread.current.threadDictionary[vmStateKey] as? WorkerVMState else {
@@ -198,45 +496,83 @@ private final class RuleExecutionThreadPool: @unchecked Sendable {
         }
     }
 
+    private let namePrefix: String
+    private let kind: String
     private let condition = NSCondition()
-    private var jobs: [@Sendable () -> Void] = []
-    private var threads: [Thread] = []
+    private var jobs: [any RuleExecutionRunnable] = []
+    private var threads: [UUID: Thread] = [:]
 
-    init(namePrefix: String) {
-        for index in 0..<min(max(ProcessInfo.processInfo.activeProcessorCount, 2), 8) {
-            let thread = Thread { [self] in
-                Thread.current.threadDictionary[Self.marker] = true
-                Thread.current.threadDictionary[Self.vmStateKey] = WorkerVMState()
-                while true {
-                    condition.lock()
-                    while jobs.isEmpty { condition.wait() }
-                    let job = jobs.removeFirst()
-                    condition.unlock()
-                    autoreleasepool {
-                        job()
-                        // Reuse the DOM across fields in one job, but don't pin
-                        // large pages on long-lived workers between sources.
-                        ThreadLocalDOMCache.releaseCurrent()
-                    }
-                    condition.lock()
-                    let isIdle = jobs.isEmpty
-                    condition.unlock()
-                    Self.recycleVirtualMachineIfNeeded(force: isIdle)
-                }
-            }
-            thread.name = "\(namePrefix).\(index)"
-            thread.qualityOfService = .userInitiated
-            thread.stackSize = 8 * 1_024 * 1_024
-            threads.append(thread)
-            thread.start()
-        }
+    init(namePrefix: String, kind: String) {
+        self.namePrefix = namePrefix
+        self.kind = kind
+        condition.lock()
+        let count = min(max(ProcessInfo.processInfo.activeProcessorCount, 2), 8)
+        var initial: [Thread] = []
+        for _ in 0..<count { initial.append(makeWorkerLocked()) }
+        condition.unlock()
+        for thread in initial { thread.start() }
     }
 
-    func submit(_ job: @escaping @Sendable () -> Void) {
+    func submit(_ job: any RuleExecutionRunnable) {
         condition.lock()
         jobs.append(job)
         condition.signal()
         condition.unlock()
+    }
+
+    /// Called synchronously when a running attempt is abandoned. Removing the
+    /// token before starting its replacement makes this idempotent and prevents
+    /// the late return of the old thread from retiring the new lane.
+    func retireWorker(_ token: UUID) {
+        condition.lock()
+        guard threads.removeValue(forKey: token) != nil else {
+            condition.unlock()
+            return
+        }
+        let replacement = makeWorkerLocked()
+        condition.unlock()
+        replacement.start()
+    }
+
+    private func makeWorkerLocked() -> Thread {
+        let token = UUID()
+        let thread = Thread { [weak self] in
+            guard let self else { return }
+            Thread.current.threadDictionary[Self.marker] = true
+            Thread.current.threadDictionary[Self.kindKey] = self.kind
+            Thread.current.threadDictionary[Self.vmStateKey] = WorkerVMState()
+            self.runWorker(token: token)
+        }
+        thread.name = "\(namePrefix).\(token.uuidString.prefix(8))"
+        thread.qualityOfService = .userInitiated
+        thread.stackSize = 8 * 1_024 * 1_024
+        threads[token] = thread
+        return thread
+    }
+
+    private func isRetired(_ token: UUID) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return threads[token] == nil
+    }
+
+    private func runWorker(token: UUID) {
+        while true {
+            condition.lock()
+            while jobs.isEmpty { condition.wait() }
+            let job = jobs.removeFirst()
+            condition.unlock()
+            guard job.begin(workerToken: token) else { continue }
+            autoreleasepool {
+                job.execute()
+                ThreadLocalDOMCache.releaseCurrent()
+            }
+            if isRetired(token) { return }
+            condition.lock()
+            let isIdle = jobs.isEmpty
+            condition.unlock()
+            Self.recycleVirtualMachineIfNeeded(force: isIdle)
+        }
     }
 }
 
@@ -344,6 +680,15 @@ private final class ScriptMemoryValues: @unchecked Sendable {
     private init() { values.totalCostLimit = 4 * 1024 * 1024 }
 }
 
+private final class RuleReplacementEvaluatorState: @unchecked Sendable {
+    var virtualMachine: JSVirtualMachine?
+    var executionContext: RuleExecutionContext
+
+    init(executionContext: RuleExecutionContext) {
+        self.executionContext = executionContext
+    }
+}
+
 public struct JavaScriptRuleEvaluator: Sendable {
     public var interaction: (any SourceScriptInteraction)?
     public var maximumScriptLength: Int
@@ -354,7 +699,18 @@ public struct JavaScriptRuleEvaluator: Sendable {
     private let rssVariableStore: RSSVariableStore
 
     public func evaluateAsync(script: String, result: JSONValue, executionContext: RuleExecutionContext) async throws -> JavaScriptRuleResult {
-        try await RuleExecutionWorker.run {
+        let seconds = executionContext.requestTimeout ?? RuleExecutionWorker.defaultTimeout
+        let milliseconds = max(1, Int((seconds * 1_000).rounded()))
+        return try await RuleExecutionWorker.run(
+            timeout: seconds,
+            cancellation: executionContext.cancellation,
+            timeoutError: {
+                RuleEngineError.resourceLimit(
+                    rule: script,
+                    detail: "脚本执行超时（\(milliseconds) ms）；调用方已停止等待，超时通道已隔离"
+                )
+            }
+        ) {
             try evaluate(script: script, result: result, executionContext: executionContext)
         }
     }
@@ -386,6 +742,11 @@ public struct JavaScriptRuleEvaluator: Sendable {
         }
     }
 
+    private func normalizedExecutionTimeout(_ timeout: TimeInterval, fallback: TimeInterval) -> TimeInterval {
+        guard timeout.isFinite, timeout > 0 else { return fallback }
+        return min(max(timeout, 0.001), 3_600)
+    }
+
     func settingVariable(_ key: String, value: String, context: RuleExecutionContext) throws -> RuleExecutionContext {
         try context.checkCancellation()
         var context = context
@@ -413,17 +774,36 @@ public struct JavaScriptRuleEvaluator: Sendable {
     }
 
     func evaluateBookUpdateAsync(
-        script: String, book: Book, source: BookSource, refresher: any BookUpdateJavaScriptRefreshing
+        script: String,
+        book: Book,
+        source: BookSource,
+        refresher: any BookUpdateJavaScriptRefreshing,
+        timeout: TimeInterval = RuleExecutionWorker.updateTimeout
     ) async throws -> Book {
-        try await RuleExecutionWorker.run {
+        let seconds = normalizedExecutionTimeout(timeout, fallback: RuleExecutionWorker.updateTimeout)
+        let milliseconds = max(1, Int((seconds * 1_000).rounded()))
+        let cancellation = RuleExecutionCancellation()
+        return try await RuleExecutionWorker.run(
+            timeout: seconds,
+            cancellation: cancellation,
+            timeoutError: {
+                RuleEngineError.resourceLimit(
+                    rule: script,
+                    detail: "书籍更新脚本超时（\(milliseconds) ms）；调用方已停止等待，超时通道已隔离"
+                )
+            }
+        ) {
             let variables = book.variable.flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:]
             let result = try RuleExecutionWorker.withVirtualMachine { virtualMachine in
                 // preUpdateJs receives a Codable snapshot. Keep personal notes out of source scripts.
                 var metadata = book
                 metadata.remark = nil
+                var context = RuleExecutionContext(variables: variables, baseURL: book.bookUrl, source: source, book: metadata)
+                context.requestTimeout = seconds
+                context.cancellation = cancellation
                 return try evaluate(
                     script: script + "\n;JSON.stringify(book)", result: .null,
-                    executionContext: .init(variables: variables, baseURL: book.bookUrl, source: source, book: metadata),
+                    executionContext: context,
                     virtualMachine: virtualMachine, stringifyResult: false, bookRefresher: refresher
                 )
             }
@@ -440,9 +820,22 @@ public struct JavaScriptRuleEvaluator: Sendable {
     /// its script bindings so gInt and other script globals survive each title.
     func formatChapterTitles(
         script: String,
-        chapters: [BookChapter]
+        chapters: [BookChapter],
+        timeout: TimeInterval = RuleExecutionWorker.updateTimeout
     ) async throws -> (chapters: [BookChapter], diagnostics: [RuleDiagnostic]) {
-        try await RuleExecutionWorker.run {
+        let seconds = normalizedExecutionTimeout(timeout, fallback: RuleExecutionWorker.updateTimeout)
+        let milliseconds = max(1, Int((seconds * 1_000).rounded()))
+        let cancellation = RuleExecutionCancellation()
+        return try await RuleExecutionWorker.run(
+            timeout: seconds,
+            cancellation: cancellation,
+            timeoutError: {
+                RuleEngineError.resourceLimit(
+                    rule: script,
+                    detail: "目录格式化脚本超时（\(milliseconds) ms）；调用方已停止等待，超时通道已隔离"
+                )
+            }
+        ) {
             guard script.utf8.count <= maximumScriptLength else {
                 throw RuleEngineError.resourceLimit(rule: script, detail: "JavaScript 规则超过长度上限")
             }
@@ -465,6 +858,7 @@ public struct JavaScriptRuleEvaluator: Sendable {
             var formatted = chapters
             var diagnostics: [RuleDiagnostic] = []
             for index in formatted.indices {
+                try cancellation.check()
                 autoreleasepool {
                     exceptionMessage = nil
                     context.exception = nil
@@ -491,17 +885,17 @@ public struct JavaScriptRuleEvaluator: Sendable {
     }
 
     /// A rule shares java.get/put storage, but each match gets fresh JS globals.
-    /// Keep this closure on the synchronous replacement call's thread.
-    func replacementEvaluator(script: String, book: Book, chapter: BookChapter) -> (String) throws -> String {
-        var virtualMachine: JSVirtualMachine?
-        var executionContext = RuleExecutionContext(book: book, chapter: chapter)
-        return { match in
-            if virtualMachine == nil { virtualMachine = JSVirtualMachine() }
+    /// `RegexEvaluator` invokes the entire closure on one regex worker thread,
+    /// so the confined VM and variables box never cross threads concurrently.
+    func replacementEvaluator(script: String, book: Book, chapter: BookChapter) -> @Sendable (String) throws -> String {
+        let state = RuleReplacementEvaluatorState(executionContext: .init(book: book, chapter: chapter))
+        return { [self] match in
+            if state.virtualMachine == nil { state.virtualMachine = JSVirtualMachine() }
             let result = try autoreleasepool {
-                try evaluate(script: script, result: .string(match), executionContext: executionContext,
-                             virtualMachine: virtualMachine!, stringifyResult: true)
+                try evaluate(script: script, result: .string(match), executionContext: state.executionContext,
+                             virtualMachine: state.virtualMachine!, stringifyResult: true)
             }
-            executionContext.variables = result.variables
+            state.executionContext.variables = result.variables
             return result.value.stringValue
         }
     }
@@ -2026,7 +2420,10 @@ public struct JavaScriptRuleEvaluator: Sendable {
     private func evaluateNestedRule(
         _ rule: String, content: JSONValue, mode: String, executionContext: RuleExecutionContext
     ) throws -> RuleEvaluation {
-        try RuleExecutionWorker.nestedRule {
+        try RuleExecutionWorker.nestedRule(
+            timeout: executionContext.requestTimeout,
+            cancellation: executionContext.cancellation
+        ) {
             try evaluateNestedRuleOnWorker(rule, content: content, mode: mode, executionContext: executionContext)
         }
     }

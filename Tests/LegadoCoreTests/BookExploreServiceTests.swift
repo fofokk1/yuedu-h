@@ -199,4 +199,114 @@ struct BookExploreServiceTests {
         #expect(book.coverURL == "https://example.test/2.jpg")
         #expect(outcome.diagnostics.isEmpty)
     }
+
+    @Test func cachesSuccessfulKindsMenusAndInvalidatesThemPerSource() async throws {
+        let source = makeKindsCacheSource()
+        defer { cleanupKindsCacheTest(source: source, keys: ["menuTitle"]) }
+        var configured = source
+        configured.exploreUrl = #"""
+            @js:
+            var label = cache.get('menuTitle');
+            if (label === null) {
+                label = '首次';
+                cache.put('menuTitle', label, 60);
+            }
+            JSON.stringify([{title: label, url: '/list'}]);
+            """#
+        let service = BookExploreService()
+
+        let first = await service.kinds(for: configured)
+        #expect(first.diagnostics.isEmpty)
+        #expect(first.kinds.map(\.title) == ["首次"])
+
+        _ = try JavaScriptRuleEvaluator().evaluate(
+            script: "cache.put('menuTitle', '第二次', 60)",
+            result: .null,
+            executionContext: .init(source: configured)
+        )
+        let cached = await service.kinds(for: configured)
+        #expect(cached.kinds.map(\.title) == ["首次"])
+
+        BookExploreService.clearKindsCache(for: configured.id)
+        let refreshed = await service.kinds(for: configured)
+        #expect(refreshed.diagnostics.isEmpty)
+        #expect(refreshed.kinds.map(\.title) == ["第二次"])
+    }
+
+    @Test func kindsCacheSeparatesExploreRuleAndInfoMapSnapshots() async {
+        var source = makeKindsCacheSource()
+        defer { cleanupKindsCacheTest(source: source, keys: []) }
+        let service = BookExploreService()
+
+        source.exploreUrl = #"[{"title":"旧规则","url":"/old"}]"#
+        let oldRule = await service.kinds(for: source)
+        source.exploreUrl = #"[{"title":"新规则","url":"/new"}]"#
+        let newRule = await service.kinds(for: source)
+        #expect(oldRule.kinds.map(\.title) == ["旧规则"])
+        #expect(newRule.kinds.map(\.title) == ["新规则"])
+
+        source.exploreUrl = #"@js:JSON.stringify([{title:infoMap.get('mode') || '无',url:'/list'}])"#
+        let oldMap = await service.kinds(for: source, infoMap: ["mode": "old"])
+        let newMap = await service.kinds(for: source, infoMap: ["mode": "new"])
+        #expect(oldMap.kinds.map(\.title) == ["old"])
+        #expect(newMap.kinds.map(\.title) == ["new"])
+    }
+
+    @Test func kindsCacheDoesNotStoreFailedEvaluations() async {
+        var source = makeKindsCacheSource()
+        defer { cleanupKindsCacheTest(source: source, keys: ["shouldFail"]) }
+        source.exploreUrl = #"""
+            @js:
+            if (cache.get('shouldFail') === null) {
+                cache.put('shouldFail', '1', 60);
+                throw new Error('首次失败');
+            }
+            JSON.stringify([{title: '恢复', url: '/list'}]);
+            """#
+        let service = BookExploreService()
+
+        let failed = await service.kinds(for: source)
+        #expect(failed.diagnostics.contains { $0.severity == .error })
+        let recovered = await service.kinds(for: source)
+        #expect(recovered.diagnostics.isEmpty)
+        #expect(recovered.kinds.map(\.title) == ["恢复"])
+    }
+
+    @Test func exploresKindsCacheEvictsLeastRecentlyUsedAndRemovesBySource() {
+        let cache = ExploreKindsCache(capacity: 2)
+        let keyA = ExploreKindsCache.Key(sourceID: "a", exploreURL: "/a", infoMap: [:])
+        let keyB = ExploreKindsCache.Key(sourceID: "b", exploreURL: "/b", infoMap: [:])
+        let keyC = ExploreKindsCache.Key(sourceID: "c", exploreURL: "/c", infoMap: [:])
+        let report = ExploreKindsReport(kinds: [.init(title: "分类", url: "/list")])
+        cache.store(report, for: keyA)
+        cache.store(report, for: keyB)
+        #expect(cache.report(for: keyA) != nil)
+        cache.store(report, for: keyC)
+
+        #expect(cache.count == 2)
+        #expect(cache.report(for: keyB) == nil)
+        #expect(cache.report(for: keyA) != nil)
+        cache.removeAll(sourceID: "a")
+        #expect(cache.report(for: keyA) == nil)
+        #expect(cache.report(for: keyC) != nil)
+    }
+
+    private func makeKindsCacheSource() -> BookSource {
+        BookSource(
+            bookSourceUrl: "https://\(UUID().uuidString.lowercased()).test",
+            bookSourceName: "发现缓存"
+        )
+    }
+
+    private func cleanupKindsCacheTest(source: BookSource, keys: [String]) {
+        BookExploreService.clearKindsCache(for: source.id)
+        for key in keys {
+            _ = try? JavaScriptRuleEvaluator().evaluate(
+                script: "cache.delete('\(key)')",
+                result: .null,
+                executionContext: .init(source: source)
+            )
+        }
+    }
+
 }

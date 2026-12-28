@@ -62,75 +62,88 @@ public struct RegexEvaluator: Sendable {
         self.limits = limits
     }
 
-    public func captureGroups(pattern: String, input: String) throws -> [[String]] {
-        guard pattern.count <= limits.maximumPatternLength else {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则表达式超过长度限制")
-        }
-        guard input.utf16.count <= limits.maximumInputLength else {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则输入超过长度限制")
-        }
-        guard !hasObviousNestedQuantifier(pattern) else {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则包含高风险嵌套量词")
-        }
-        let expression: NSRegularExpression
-        do {
-            expression = try RegexExpressionCache.shared.expression(for: pattern)
-        } catch {
-            throw RuleEngineError.malformedRule(rule: pattern, detail: error.localizedDescription)
-        }
-        let range = NSRange(input.startIndex..<input.endIndex, in: input)
-        var captures: [[String]] = []
-        let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
-        var timedOut = false
-        expression.enumerateMatches(in: input, options: .reportProgress, range: range) { match, _, stop in
-            if DispatchTime.now().uptimeNanoseconds >= deadline {
-                timedOut = true
-                stop.pointee = true
-                return
+    /// NSRegularExpression can spend an unbounded amount of time backtracking
+    /// inside one `enumerateMatches` call without reporting progress. The whole
+    /// operation therefore runs on a dedicated regex worker with a hard caller
+    /// deadline; the completed-lane replacement happens in `RuleExecutionWorker`.
+    public func captureGroups(
+        pattern: String,
+        input: String,
+        timeoutMilliseconds: Int64 = 3_000
+    ) throws -> [[String]] {
+        try validate(pattern: pattern, input: input)
+        let milliseconds = normalizedTimeout(timeoutMilliseconds)
+        return try RuleExecutionWorker.runRegexSync(
+            timeoutMilliseconds: milliseconds,
+            timeoutError: { Self.timeoutError(pattern: pattern, operation: "匹配", milliseconds: milliseconds) }
+        ) { [self] in
+            let expression = try compile(pattern)
+            let range = NSRange(input.startIndex..<input.endIndex, in: input)
+            let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(milliseconds) * 1_000_000
+            var captures: [[String]] = []
+            var timedOut = false
+            expression.enumerateMatches(in: input, options: .reportProgress, range: range) { match, _, stop in
+                if DispatchTime.now().uptimeNanoseconds >= deadline {
+                    timedOut = true
+                    stop.pointee = true
+                    return
+                }
+                guard let match else { return }
+                if captures.count >= limits.maximumMatches {
+                    stop.pointee = true
+                    return
+                }
+                captures.append((0 ..< match.numberOfRanges).map { group in
+                    let range = match.range(at: group)
+                    guard range.location != NSNotFound, let swiftRange = Range(range, in: input) else { return "" }
+                    return String(input[swiftRange])
+                })
             }
-            guard let match else { return }
+            if timedOut {
+                throw Self.timeoutError(pattern: pattern, operation: "匹配", milliseconds: milliseconds)
+            }
             if captures.count >= limits.maximumMatches {
-                stop.pointee = true
-                return
+                throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则匹配数量超过限制")
             }
-            captures.append((0 ..< match.numberOfRanges).map { group in
-                let range = match.range(at: group)
-                guard range.location != NSNotFound, let swiftRange = Range(range, in: input) else { return "" }
-                return String(input[swiftRange])
-            })
+            return captures
         }
-        if timedOut { throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则匹配超时（3000 ms）") }
-        if captures.count >= limits.maximumMatches {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则匹配数量超过限制")
-        }
-        return captures
     }
 
     public func replacing(
         pattern: String,
         in input: String,
         with replacement: String,
-        firstOnly: Bool
+        firstOnly: Bool,
+        timeoutMilliseconds: Int64 = 3_000
     ) throws -> String {
-        guard pattern.count <= limits.maximumPatternLength else {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则表达式超过长度限制")
-        }
-        guard input.utf16.count <= limits.maximumInputLength else {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则输入超过长度限制")
-        }
-        guard !hasObviousNestedQuantifier(pattern) else {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则包含高风险嵌套量词")
-        }
-        let expression: NSRegularExpression
-        do {
-            expression = try RegexExpressionCache.shared.expression(for: pattern)
-        } catch {
-            if firstOnly { return replacement }
-            return input.replacingOccurrences(of: pattern, with: replacement)
-        }
-        let range = NSRange(input.startIndex..<input.endIndex, in: input)
-        if firstOnly {
-            let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        try validate(pattern: pattern, input: input)
+        let milliseconds = normalizedTimeout(timeoutMilliseconds)
+        return try RuleExecutionWorker.runRegexSync(
+            timeoutMilliseconds: milliseconds,
+            timeoutError: { Self.timeoutError(pattern: pattern, operation: "替换", milliseconds: milliseconds) }
+        ) { [self] in
+            let expression: NSRegularExpression
+            do {
+                expression = try RegexExpressionCache.shared.expression(for: pattern)
+            } catch {
+                // Preserve Legado's legacy literal fallback for a malformed
+                // replacement pattern. The fallback is still inside the hard
+                // regex deadline and does no regex backtracking.
+                if firstOnly { return replacement }
+                return input.replacingOccurrences(of: pattern, with: replacement)
+            }
+            guard firstOnly else {
+                return try replacingAllOnWorker(
+                    expression: expression,
+                    pattern: pattern,
+                    input: input,
+                    milliseconds: milliseconds
+                ) { match in
+                    expression.replacementString(for: match, in: input, offset: 0, template: replacement)
+                }
+            }
+            let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(milliseconds) * 1_000_000
+            let range = NSRange(input.startIndex..<input.endIndex, in: input)
             var first: NSTextCheckingResult?
             var timedOut = false
             expression.enumerateMatches(in: input, options: .reportProgress, range: range) { match, _, stop in
@@ -142,42 +155,76 @@ public struct RegexEvaluator: Sendable {
                     stop.pointee = true
                 }
             }
-            if timedOut { throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则匹配超时（3000 ms）") }
+            if timedOut {
+                throw Self.timeoutError(pattern: pattern, operation: "匹配", milliseconds: milliseconds)
+            }
             guard let first else { return "" }
             return expression.replacementString(for: first, in: input, offset: 0, template: replacement)
         }
-        return try replacingStrict(pattern: pattern, in: input, with: replacement)
     }
 
-    public func replacingStrict(pattern: String, in input: String, with replacement: String,
-                                timeoutMilliseconds: Int64 = 3_000) throws -> String {
-        try replacingStrict(pattern: pattern, in: input, timeoutMilliseconds: timeoutMilliseconds) { expression, match in
-            expression.replacementString(for: match, in: input, offset: 0, template: replacement)
+    public func replacingStrict(
+        pattern: String,
+        in input: String,
+        with replacement: String,
+        timeoutMilliseconds: Int64 = 3_000
+    ) throws -> String {
+        try validate(pattern: pattern, input: input)
+        let milliseconds = normalizedTimeout(timeoutMilliseconds)
+        return try RuleExecutionWorker.runRegexSync(
+            timeoutMilliseconds: milliseconds,
+            timeoutError: { Self.timeoutError(pattern: pattern, operation: "替换", milliseconds: milliseconds) }
+        ) { [self] in
+            let expression = try compile(pattern)
+            return try replacingAllOnWorker(
+                expression: expression,
+                pattern: pattern,
+                input: input,
+                milliseconds: milliseconds
+            ) { match in
+                expression.replacementString(for: match, in: input, offset: 0, template: replacement)
+            }
         }
     }
 
     /// Legado's JS replacement still expands capture references, while quoting
     /// backslashes returned by the script (quoteReplacementJs in the reference).
-    func replacingStrict(pattern: String, in input: String, timeoutMilliseconds: Int64 = 3_000,
-                         replacement: (String) throws -> String) throws -> String {
-        let original = input as NSString
-        return try replacingStrict(pattern: pattern, in: input, timeoutMilliseconds: timeoutMilliseconds) { expression, match in
-            let template = try replacement(original.substring(with: match.range))
-                .replacingOccurrences(of: "\\", with: "\\\\")
-            return expression.replacementString(for: match, in: input, offset: 0, template: template)
+    /// The callback runs on the regex worker for the entire match-and-replace
+    /// operation, so an inline script is subject to the same hard deadline.
+    func replacingStrict(
+        pattern: String,
+        in input: String,
+        timeoutMilliseconds: Int64 = 3_000,
+        replacement: @escaping @Sendable (String) throws -> String
+    ) throws -> String {
+        try validate(pattern: pattern, input: input)
+        let milliseconds = normalizedTimeout(timeoutMilliseconds)
+        return try RuleExecutionWorker.runRegexSync(
+            timeoutMilliseconds: milliseconds,
+            timeoutError: { Self.timeoutError(pattern: pattern, operation: "替换", milliseconds: milliseconds) }
+        ) { [self] in
+            let expression = try compile(pattern)
+            let original = input as NSString
+            return try replacingAllOnWorker(
+                expression: expression,
+                pattern: pattern,
+                input: input,
+                milliseconds: milliseconds
+            ) { match in
+                let quoted = try replacement(original.substring(with: match.range))
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                return expression.replacementString(for: match, in: input, offset: 0, template: quoted)
+            }
         }
     }
 
-    private func replacingStrict(pattern: String, in input: String, timeoutMilliseconds: Int64,
-                                 replacement: (NSRegularExpression, NSTextCheckingResult) throws -> String) throws -> String {
-        guard pattern.count <= limits.maximumPatternLength, input.utf16.count <= limits.maximumInputLength,
-              !hasObviousNestedQuantifier(pattern) else {
-            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则超过资源限制或包含高风险嵌套量词")
-        }
-        let expression: NSRegularExpression
-        do { expression = try RegexExpressionCache.shared.expression(for: pattern) }
-        catch { throw RuleEngineError.malformedRule(rule: pattern, detail: error.localizedDescription) }
-        let milliseconds = timeoutMilliseconds <= 0 ? 3_000 : min(timeoutMilliseconds, 60_000)
+    private func replacingAllOnWorker(
+        expression: NSRegularExpression,
+        pattern: String,
+        input: String,
+        milliseconds: Int64,
+        replacement: (NSTextCheckingResult) throws -> String
+    ) throws -> String {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(milliseconds) * 1_000_000
         let range = NSRange(location: 0, length: input.utf16.count)
         var matches: [NSTextCheckingResult] = []
@@ -188,12 +235,18 @@ public struct RegexEvaluator: Sendable {
                 timedOut = true
                 stop.pointee = true
             } else if let match {
-                if matches.count >= limits.maximumMatches { exceeded = true; stop.pointee = true }
-                else { matches.append(match) }
+                if matches.count >= limits.maximumMatches {
+                    exceeded = true
+                    stop.pointee = true
+                } else {
+                    matches.append(match)
+                }
             }
         }
-        guard !timedOut else { throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则替换超时（\(milliseconds) ms）") }
-        guard !exceeded else { throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则匹配数量超过限制") }
+        if timedOut {
+            throw Self.timeoutError(pattern: pattern, operation: "替换", milliseconds: milliseconds)
+        }
+        if exceeded { throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则匹配数量超过限制") }
         guard !matches.isEmpty else { return input }
         let original = input as NSString
         var output = ""
@@ -202,12 +255,12 @@ public struct RegexEvaluator: Sendable {
         var outputLength = 0
         for match in matches {
             guard DispatchTime.now().uptimeNanoseconds < deadline else {
-                throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则替换超时（\(milliseconds) ms）")
+                throw Self.timeoutError(pattern: pattern, operation: "替换", milliseconds: milliseconds)
             }
             let untouched = original.substring(with: NSRange(location: offset, length: match.range.location - offset))
-            let replaced = try replacement(expression, match)
+            let replaced = try replacement(match)
             guard DispatchTime.now().uptimeNanoseconds < deadline else {
-                throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则替换超时（\(milliseconds) ms）")
+                throw Self.timeoutError(pattern: pattern, operation: "替换", milliseconds: milliseconds)
             }
             outputLength += untouched.utf16.count + replaced.utf16.count
             offset = NSMaxRange(match.range)
@@ -225,13 +278,42 @@ public struct RegexEvaluator: Sendable {
         return output
     }
 
+    private func validate(pattern: String, input: String) throws {
+        guard pattern.count <= limits.maximumPatternLength else {
+            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则表达式超过长度限制")
+        }
+        guard input.utf16.count <= limits.maximumInputLength else {
+            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则输入超过长度限制")
+        }
+        guard !hasObviousNestedQuantifier(pattern) else {
+            throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则包含高风险嵌套量词")
+        }
+    }
+
+    private func compile(_ pattern: String) throws -> NSRegularExpression {
+        do {
+            return try RegexExpressionCache.shared.expression(for: pattern)
+        } catch {
+            throw RuleEngineError.malformedRule(rule: pattern, detail: error.localizedDescription)
+        }
+    }
+
+    private func normalizedTimeout(_ timeoutMilliseconds: Int64) -> Int64 {
+        guard timeoutMilliseconds > 0 else { return 3_000 }
+        return max(1, min(timeoutMilliseconds, 60_000))
+    }
+
+    private static func timeoutError(pattern: String, operation: String, milliseconds: Int64) -> RuleEngineError {
+        .resourceLimit(rule: pattern, detail: "正则\\(operation)超时（\\(milliseconds) ms）")
+    }
+
     private func hasObviousNestedQuantifier(_ pattern: String) -> Bool {
         guard pattern.contains("(") else { return false }
         return RegexExpressionCache.shared.isNestedQuantifier(pattern) {
             // Reject clear cases such as (a+)+ and (\w*)*. A '+' inside a character
             // class/escape is not a quantifier, and bounded or delimited repeated
-            // groups are not proof of catastrophic backtracking. Other expressions
-            // remain protected by enumerateMatches' progress/deadline checks.
+            // groups are not proof of catastrophic backtracking. Everything else
+            // receives the hard regex-worker deadline above.
             guard let repeatedAtom = Self.repeatedAtomRegex,
                   let unbounded = Self.unboundedRegex else { return false }
             var groups: [String.Index] = []

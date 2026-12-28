@@ -166,14 +166,22 @@ struct PDFBookTests {
         }
     }
 
-    @Test func mobiAndUmdRemainUnsupported() {
+    @Test func mobiAzwAndUmdAreRoutedAsLocalBooksWithoutEditionOrPDFMatching() {
         let dir = FileManager.default.temporaryDirectory
-        for name in ["旧书.mobi", "旧书.umd"] {
+        for name in ["旧书.mobi", "旧书.azw", "旧书.umd"] {
             let url = dir.appendingPathComponent(name)
-            #expect(!LocalBookService.supports(url))
+            #expect(LocalBookService.supports(url))
             #expect(!LocalBookService.isPDF(url))
             #expect(!LocalBookService.isEditionSource(url))
+            #expect(IncomingURLRoute.classify(url) == .localBook)
         }
+        let mobi = dir.appendingPathComponent("旧书.mobi")
+        let azw = dir.appendingPathComponent("旧书.azw")
+        let umd = dir.appendingPathComponent("旧书.umd")
+        #expect(LocalBookService.isMOBI(mobi))
+        #expect(LocalBookService.isMOBI(azw))
+        #expect(LocalBookService.isUMD(umd))
+        #expect(!LocalBookService.supports(dir.appendingPathComponent("旧书.azw3")))
     }
 }
 #endif

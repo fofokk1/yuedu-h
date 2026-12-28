@@ -764,7 +764,9 @@ final class SourceLibraryModel: ObservableObject {
     }
 
     private func saveSources(_ updated: [BookSource], singleUpdate: BookSource? = nil) async throws {
+        let previousSources = sources
         sources = updated
+        invalidateExploreKindsCache(previous: previousSources, updated: updated)
         saveGeneration &+= 1
         let generation = saveGeneration
         let previousSave = saveTask
@@ -797,6 +799,24 @@ final class SourceLibraryModel: ObservableObject {
         let result = await task.value
         if saveGeneration == generation { saveTask = nil }
         try result.get()
+    }
+
+    /// Explore menus are cached by source id, explore rule and info map. Any
+    /// source edit, replacement or deletion drops its cached menu so the next
+    /// open evaluates the current rule instead of a stale one.
+    private func invalidateExploreKindsCache(previous: [BookSource], updated: [BookSource]) {
+        let previousByID = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var updatedIDs = Set<String>()
+        updatedIDs.reserveCapacity(updated.count)
+        for source in updated {
+            updatedIDs.insert(source.id)
+            if previousByID[source.id] != source {
+                BookExploreService.clearKindsCache(for: source.id)
+            }
+        }
+        for id in previousByID.keys where !updatedIDs.contains(id) {
+            BookExploreService.clearKindsCache(for: id)
+        }
     }
 
     private nonisolated func validatedSources(from data: Data) throws -> (
@@ -1085,7 +1105,12 @@ enum IncomingURLHandler {
             switch ext {
             case "epub": successTitle = "EPUB 已加入书架"
             case "pdf": successTitle = "PDF 已加入书架"
-            case "cbz", "zip": successTitle = "漫画已加入书架"
+            case "mobi": successTitle = "MOBI 已加入书架"
+            case "azw": successTitle = "AZW 已加入书架"
+            case "umd": successTitle = "UMD 已加入书架"
+            case "cbz": successTitle = "漫画已加入书架"
+            case "zip":
+                successTitle = LocalBookService.isEbookArchive(url) ? "电子书 ZIP 已加入书架" : "漫画已加入书架"
             default: successTitle = "TXT 已加入书架"
             }
             sourceLibrary.notice = .init(

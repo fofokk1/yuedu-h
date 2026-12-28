@@ -327,6 +327,17 @@ struct NetworkBookServiceTests {
         #expect(limited.chapters.map(\.title) == ["第一章", "第二章", "第三章"])
         #expect(limited.diagnostics.first?.code == "toc.format")
         #expect(limited.diagnostics.first?.severity == .warning)
+
+        // A cooperative busy wait must be interrupted by the short per-book
+        // timeout instead of blocking the chapter list for the full 300 ms.
+        toc.formatJs = "const end = Date.now() + 300; while (Date.now() < end) {}"
+        source.ruleToc = toc
+        let timedOut = await NetworkBookService(
+            transport: transport, tocFormatTimeout: 0.02
+        ).loadChapters(book: book, source: source)
+        #expect(timedOut.chapters.map(\.title) == ["第一章", "第二章", "第三章"])
+        #expect(timedOut.diagnostics.first?.code == "toc.format")
+        #expect(timedOut.diagnostics.first?.severity == .warning)
     }
 
     @Test func tocRulesReceiveCurrentChapterAndEarlierRuleVariables() async throws {

@@ -627,4 +627,72 @@ private struct InactiveWebScriptNetworkMock: JavaScriptNetworkLoading {
         #expect(url.absoluteString == "https://plain-http.test/ajax")
         return .init(data: Data("HTTP".utf8), statusCode: 200, headers: [:], finalURL: url)
     }
+
+    @Test func finiteJavaScriptLoopIsInterruptedByRuleDeadline() async {
+        var context = RuleExecutionContext()
+        context.requestTimeout = 0.02
+        let clock = ContinuousClock()
+        let started = clock.now
+        let result = await RuleEngine().evaluate(
+            "@js:const end = Date.now() + 300; while (Date.now() < end) {}",
+            in: .null,
+            context: context
+        )
+        let elapsed = started.duration(to: clock.now)
+
+        #expect(result.diagnostics.contains { $0.code == "rule.resource_limit" })
+        #expect(elapsed < .milliseconds(220))
+    }
+
+    @Test func cancellingCallerReturnsWithoutWaitingForUninterruptibleScript() async throws {
+        let engine = RuleEngine()
+        let task = Task {
+            await engine.evaluate(
+                "@js:const end = Date.now() + 600; while (Date.now() < end) {}",
+                in: .null
+            )
+        }
+        try await Task.sleep(for: .milliseconds(25))
+        let clock = ContinuousClock()
+        let started = clock.now
+        task.cancel()
+        let result = await task.value
+        let elapsed = started.duration(to: clock.now)
+
+        #expect(result.diagnostics.contains { $0.severity == .error })
+        #expect(elapsed < .milliseconds(250))
+    }
+
+    @Test func timedOutWorkersAreReplacedAndLateCompletionIsDropped() async {
+        let context: RuleExecutionContext = {
+            var value = RuleExecutionContext()
+            value.requestTimeout = 0.015
+            return value
+        }()
+        let engine = RuleEngine()
+        let clock = ContinuousClock()
+        let started = clock.now
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<12 {
+                group.addTask {
+                    let result = await engine.evaluate(
+                        "@js:const end = Date.now() + 180; while (Date.now() < end) {}",
+                        in: .null,
+                        context: context
+                    )
+                    #expect(result.diagnostics.contains { $0.code == "rule.resource_limit" })
+                }
+            }
+        }
+        let afterTimeouts = started.duration(to: clock.now)
+        let healthy = await engine.evaluate("@js:'ok'", in: .null)
+        let total = started.duration(to: clock.now)
+        try? await Task.sleep(for: .milliseconds(220))
+        let afterLateCompletion = await engine.evaluate("@js:'still-ok'", in: .null)
+
+        #expect(afterTimeouts < .milliseconds(700))
+        #expect(healthy.firstString == "ok")
+        #expect(total < .milliseconds(900))
+        #expect(afterLateCompletion.firstString == "still-ok")
+    }
 }

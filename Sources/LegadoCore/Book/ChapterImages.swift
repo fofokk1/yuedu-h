@@ -78,7 +78,7 @@ public struct ChapterImageParser: Sendable {
         let address = baseURL.map { LegadoURLBuilder.resolve(value, against: $0) } ?? value
         // Request options are interpreted by LegadoURLBuilder when loading.
         let scheme = address.prefix(while: { $0 != ":" }).lowercased()
-        guard ["http", "https", "data", ComicArchiveBook.archiveImageScheme, PDFBook.pageImageScheme].contains(scheme) else { return nil }
+        guard ["http", "https", "data", ComicArchiveBook.archiveImageScheme, PDFBook.pageImageScheme, MobiBook.imageScheme].contains(scheme) else { return nil }
         if scheme == "data", !address.lowercased().hasPrefix("data:image/") { return nil }
         return address
     }
@@ -146,6 +146,14 @@ public struct ChapterImageLoader: Sendable {
                 throw LocalBookError.missingFile
             }
             let data = try await PDFBookImageStore.shared.imageData(forPage: pageIndex, in: pdfURL)
+            guard !data.isEmpty else { throw ChapterImageError.emptyImage }
+            return data
+        }
+        if let record = MobiBook.recordIndex(fromImageAddress: address) {
+            guard let bookURL = LocalBookService.resolveLocalFileURL(for: book.bookUrl) else {
+                throw LocalBookError.missingFile
+            }
+            let data = try await MobiBookImageStore.shared.imageData(forRecord: record, in: bookURL)
             guard !data.isEmpty else { throw ChapterImageError.emptyImage }
             return data
         }
@@ -241,7 +249,7 @@ public struct ChapterInlineMedia: Equatable, Sendable {
                 }
                 break
             }
-            guard ["https", "http", "data"].contains(request.prefix(while: { $0 != ":" }).lowercased()) else { continue }
+            guard ["https", "http", "data", MobiBook.imageScheme].contains(request.prefix(while: { $0 != ":" }).lowercased()) else { continue }
             items.append(Item(range: NSRange(range, in: body), request: request, action: action,
                               textSized: textSized, isCard: svg || textSized || action != nil))
         }

@@ -206,6 +206,9 @@
 		AF1000000000000000000005 /* ReaderAIPurifySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000005 /* ReaderAIPurifySheet.swift */; };
 		AF1000000000000000000006 /* ComicArchiveBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000006 /* ComicArchiveBook.swift */; };
 		AF100000000000000000000C /* PDFBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF200000000000000000000C /* PDFBook.swift */; };
+		AF100000000000000000000D /* MobiBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF200000000000000000000D /* MobiBook.swift */; };
+		AF100000000000000000000E /* UmdBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF200000000000000000000E /* UmdBook.swift */; };
+		AF100000000000000000000F /* EbookArchiveBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF200000000000000000000F /* EbookArchiveBook.swift */; };
 		AF1000000000000000000007 /* LocalServerConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000007 /* LocalServerConfiguration.swift */; };
 		AF1000000000000000000008 /* LocalHTTPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000008 /* LocalHTTPServer.swift */; };
 		AF1000000000000000000009 /* MCPHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000009 /* MCPHandler.swift */; };
@@ -411,6 +414,9 @@
 		AF2000000000000000000005 /* ReaderAIPurifySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderAIPurifySheet.swift; sourceTree = "<group>"; };
 		AF2000000000000000000006 /* ComicArchiveBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicArchiveBook.swift; sourceTree = "<group>"; };
 		AF200000000000000000000C /* PDFBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFBook.swift; sourceTree = "<group>"; };
+		AF200000000000000000000D /* MobiBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobiBook.swift; sourceTree = "<group>"; };
+		AF200000000000000000000E /* UmdBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UmdBook.swift; sourceTree = "<group>"; };
+		AF200000000000000000000F /* EbookArchiveBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EbookArchiveBook.swift; sourceTree = "<group>"; };
 		AF2000000000000000000007 /* LocalServerConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalServerConfiguration.swift; sourceTree = "<group>"; };
 		AF2000000000000000000008 /* LocalHTTPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalHTTPServer.swift; sourceTree = "<group>"; };
 		AF2000000000000000000009 /* MCPHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPHandler.swift; sourceTree = "<group>"; };
@@ -765,6 +771,9 @@
 				EB2000000000000000000001 /* EPUBBook.swift */,
 				AF2000000000000000000006 /* ComicArchiveBook.swift */,
 				AF200000000000000000000C /* PDFBook.swift */,
+				AF200000000000000000000D /* MobiBook.swift */,
+				AF200000000000000000000E /* UmdBook.swift */,
+				AF200000000000000000000F /* EbookArchiveBook.swift */,
 			);
 			path = LocalBook;
 			sourceTree = "<group>";
@@ -1021,6 +1030,9 @@
 				AF1000000000000000000003 /* AIPurifyService.swift in Sources */,
 				AF1000000000000000000006 /* ComicArchiveBook.swift in Sources */,
 				AF100000000000000000000C /* PDFBook.swift in Sources */,
+				AF100000000000000000000D /* MobiBook.swift in Sources */,
+				AF100000000000000000000E /* UmdBook.swift in Sources */,
+				AF100000000000000000000F /* EbookArchiveBook.swift in Sources */,
 				AF1000000000000000000007 /* LocalServerConfiguration.swift in Sources */,
 				AF1000000000000000000008 /* LocalHTTPServer.swift in Sources */,
 				AF1000000000000000000009 /* MCPHandler.swift in Sources */,

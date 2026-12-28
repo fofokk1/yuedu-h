@@ -204,6 +204,8 @@ public struct NetworkBookService: Sendable {
     private let networkPolicy: SourceNetworkPolicy
     private let webViewExecutor: (any SourceWebViewRequestExecuting)?
     private let snapshotRecorder: (any DifferentialSnapshotRecording)?
+    private let ruleUpdateTimeout: TimeInterval
+    private let tocFormatTimeout: TimeInterval
 
     public init(
         transport: any HTTPTransport = URLSessionHTTPTransport.shared,
@@ -211,7 +213,9 @@ public struct NetworkBookService: Sendable {
         engine: RuleEngine = .init(),
         networkPolicy: SourceNetworkPolicy = .shared,
         webViewExecutor: (any SourceWebViewRequestExecuting)? = nil,
-        snapshotRecorder: (any DifferentialSnapshotRecording)? = nil
+        snapshotRecorder: (any DifferentialSnapshotRecording)? = nil,
+        ruleUpdateTimeout: TimeInterval = 60,
+        tocFormatTimeout: TimeInterval = 60
     ) {
         self.transport = transport
         self.urlBuilder = urlBuilder
@@ -219,6 +223,8 @@ public struct NetworkBookService: Sendable {
         self.networkPolicy = networkPolicy
         self.webViewExecutor = webViewExecutor
         self.snapshotRecorder = snapshotRecorder
+        self.ruleUpdateTimeout = ruleUpdateTimeout
+        self.tocFormatTimeout = tocFormatTimeout
     }
 
     public func loadDetail(searchBook: SearchBook, source: BookSource) async -> BookDetailReport {
@@ -434,7 +440,8 @@ public struct NetworkBookService: Sendable {
             }
             let updated = try await withTaskCancellationHandler {
                 try await JavaScriptRuleEvaluator(networkLoader: operations).evaluateBookUpdateAsync(
-                    script: script, book: book, source: source, refresher: operations
+                    script: script, book: book, source: source, refresher: operations,
+                    timeout: ruleUpdateTimeout
                 )
             } onCancel: { operations.cancel() }
             try Task.checkCancellation()
@@ -512,6 +519,7 @@ public struct NetworkBookService: Sendable {
             source: source,
             book: book
         )
+        sharedContext.requestTimeout = min(max(Double(source.respondTime) / 1_000, 5), 180)
 
         while let pageURL = queue.first, visited.count < max(maxPages, 1) {
             queue.removeFirst()
@@ -544,7 +552,10 @@ public struct NetworkBookService: Sendable {
                     let pageContextSnapshot = pageContext
                     let initialCount = chapters.count
                     let parsed = try await withTaskCancellationHandler {
-                        try await RuleExecutionWorker.runRule {
+                        try await RuleExecutionWorker.runRule(
+                            timeout: pageContextSnapshot.requestTimeout,
+                            cancellation: cancellation
+                        ) {
                             var pageChapters: [BookChapter] = []
                             var pageDiagnostics: [RuleDiagnostic] = []
                             pageChapters.reserveCapacity(items.count)
@@ -626,7 +637,9 @@ public struct NetworkBookService: Sendable {
         for index in chapters.indices { chapters[index].index = index }
         if let script = nonempty(rules.formatJs), !chapters.isEmpty {
             do {
-                let formatted = try await JavaScriptRuleEvaluator().formatChapterTitles(script: script, chapters: chapters)
+                let formatted = try await JavaScriptRuleEvaluator().formatChapterTitles(
+                    script: script, chapters: chapters, timeout: tocFormatTimeout
+                )
                 chapters = formatted.chapters
                 diagnostics += formatted.diagnostics
             } catch is CancellationError {

@@ -204,4 +204,11 @@ struct RuleEngineTests {
         let emptyAttr = await engine.evaluate(".empty@title||.ok@text", inText: html)
         #expect(emptyAttr.firstString == "备选正文")
     }
+
+    @Test func captureLiteralReplacementSurfacesRegexResourceErrors() async {
+        let limited = RuleEngine(regex: RegexEvaluator(limits: .init(maximumInputLength: 4)))
+        let result = await limited.evaluate("{{@js:result}}##a##b", inText: "abcdef")
+
+        #expect(result.diagnostics.contains { $0.code == "rule.resource_limit" })
+    }
 }

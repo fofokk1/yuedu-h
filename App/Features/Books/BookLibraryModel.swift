@@ -319,7 +319,7 @@ final class BookLibraryModel: ObservableObject {
                           for: book.bookUrl,
                           supportDirectory: localDirectory.deletingLastPathComponent()
                       ),
-                      url.isFileURL, ["epub", "cbz", "zip", "pdf"].contains(url.pathExtension.lowercased()) else { continue }
+                      url.isFileURL, ["epub", "cbz", "zip", "pdf", "mobi", "azw", "umd"].contains(url.pathExtension.lowercased()) else { continue }
                 if let cover = try? await Task.detached(priority: .utility, operation: { [localService] in
                     try localService.loadCover(at: url)
                 }).value {
@@ -558,6 +558,52 @@ final class BookLibraryModel: ObservableObject {
                 try await chapterRepository.save(previous, bookURL: bookURL)
             } catch {
                 let failure = BookDirectoryRestoreError(saveError: saveError.localizedDescription, restoreError: error.localizedDescription)
+                DiagnosticLog.shared.record(.error, category: "存储", message: failure.localizedDescription)
+                throw failure
+            }
+            throw saveError
+        }
+    }
+
+    private nonisolated static func writeBatchBooksAndChapters(
+        _ books: [Book],
+        chaptersByBookURL: [String: [BookChapter]],
+        repository: any BookRepository,
+        chapterRepository: any BookChapterRepository
+    ) async throws {
+        if let atomic = repository as? any BatchBookChapterRepository {
+            try await atomic.saveBooksAndChapters(books, chaptersByBookURL: chaptersByBookURL)
+            return
+        }
+        let urls = chaptersByBookURL.keys.sorted()
+        var previous: [String: [BookChapter]] = [:]
+        for bookURL in urls {
+            previous[bookURL] = try await chapterRepository.load(bookURL: bookURL)
+        }
+        var written: [String] = []
+        do {
+            for bookURL in urls {
+                try await chapterRepository.save(chaptersByBookURL[bookURL] ?? [], bookURL: bookURL)
+                written.append(bookURL)
+            }
+            try await repository.save(books)
+        } catch {
+            let saveError = error
+            var restoreError: Error?
+            for bookURL in written.reversed() {
+                do {
+                    let old = previous[bookURL] ?? []
+                    if old.isEmpty { try await chapterRepository.remove(bookURL: bookURL) }
+                    else { try await chapterRepository.save(old, bookURL: bookURL) }
+                } catch {
+                    restoreError = error
+                }
+            }
+            if let restoreError {
+                let failure = BookDirectoryRestoreError(
+                    saveError: saveError.localizedDescription,
+                    restoreError: restoreError.localizedDescription
+                )
                 DiagnosticLog.shared.record(.error, category: "存储", message: failure.localizedDescription)
                 throw failure
             }
@@ -1115,6 +1161,13 @@ final class BookLibraryModel: ObservableObject {
             let url = file.url
             do {
                 await waitForSourceSwitch()
+                let isEbookArchive = await Task.detached(priority: .userInitiated) {
+                    LocalBookService.isEbookArchive(url)
+                }.value
+                if isEbookArchive {
+                    try await importEbookArchive(at: url)
+                    continue
+                }
                 let stored = try await localFiles.importFile(from: url, reserving: localBookFilenames)
                 do {
                     try await addLocalFile(at: stored)
@@ -1129,6 +1182,73 @@ final class BookLibraryModel: ObservableObject {
             }
         }
         errorMessage = failures.isEmpty ? nil : failures.joined(separator: "\n")
+    }
+
+    /// Imports a `.zip` ebook collection as individual shelf entries. The
+    /// archive is extracted to a private staging directory, each accepted book
+    /// is copied into LocalBooks, and all reports are committed together.
+    /// Any failure removes both copied files and (through the repository) the
+    /// partially written directories.
+    private func importEbookArchive(at archiveURL: URL) async throws {
+        let staging = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LegadoEbookArchive-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: staging) }
+
+        let extracted = try await Task.detached(priority: .userInitiated) {
+            try EbookArchiveBook(url: archiveURL).extractEbookFiles(to: staging)
+        }.value
+        guard !extracted.isEmpty else {
+            throw LocalBookError.invalidArchive("ZIP 中没有可导入的电子书")
+        }
+
+        let service: LocalBookService
+        if let txtTocRuleRepository {
+            service = try await localService.usingStoredTocRules(from: txtTocRuleRepository)
+        } else {
+            service = localService
+        }
+
+        var reserved = localBookFilenames
+        var copied: [URL] = []
+        do {
+            for source in extracted {
+                let stored = try await localFiles.importFile(from: source, reserving: reserved)
+                copied.append(stored)
+                reserved.insert(stored.lastPathComponent)
+            }
+            let filesToParse = copied
+            let reports = try await Task.detached(priority: .userInitiated) { [service] in
+                try filesToParse.map { try service.openFile(at: $0) }
+            }.value
+            let newBooks = reports.map(\.book)
+            let chaptersByBookURL = Dictionary(uniqueKeysWithValues: reports.map {
+                ($0.book.bookUrl, $0.chapters)
+            })
+            try await commitLocalFileChange { [self] in
+                let existingURLs = Set(books.map(\.bookUrl))
+                guard newBooks.allSatisfy({ !existingURLs.contains($0.bookUrl) }) else {
+                    throw LocalBookError.invalidArchive("电子书 ZIP 中的文件已存在")
+                }
+                guard await persist(books + newBooks, write: { saved in
+                    try await Self.writeBatchBooksAndChapters(
+                        saved,
+                        chaptersByBookURL: chaptersByBookURL,
+                        repository: repository,
+                        chapterRepository: chapterRepository
+                    )
+                }) else {
+                    throw LocalFileError.saveFailed(errorMessage ?? "无法写入数据库")
+                }
+            }
+        } catch {
+            for url in copied.reversed() {
+                if let staged = try? await localFiles.stageRemoval(url) {
+                    try? await localFiles.finishRemoval(staged)
+                }
+            }
+            throw error
+        }
     }
 
     func importMergedComicArchives(_ files: [LocalBookImportFile], seriesName: String) async {
@@ -1204,7 +1324,15 @@ final class BookLibraryModel: ObservableObject {
         try await commitLocalFileChange { [self] in
             guard managedLocalBook(matching: url) == nil else { return }
             guard FileManager.default.fileExists(atPath: url.path) else { throw LocalFileError.missingFile }
-            guard await persist(books + [report.book]) else {
+            guard await persist(books + [report.book], write: { saved in
+                try await Self.writeBooksAndChapters(
+                    saved,
+                    chapters: report.chapters,
+                    bookURL: report.book.bookUrl,
+                    repository: repository,
+                    chapterRepository: chapterRepository
+                )
+            }) else {
                 throw LocalFileError.saveFailed(errorMessage ?? "无法写入数据库")
             }
         }

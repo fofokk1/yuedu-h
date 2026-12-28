@@ -588,7 +588,10 @@ public struct BookSearchService: Sendable {
                     orderedItems = Array(items.prefix(itemLimit))
                 }
                 let evaluated = try await withTaskCancellationHandler {
-                    try await RuleExecutionWorker.runRule {
+                    try await RuleExecutionWorker.runRule(
+                        timeout: timeoutLimit,
+                        cancellation: cancellation
+                    ) {
                         var parsed: [SearchBook] = []
                         var itemDiagnostics: [RuleDiagnostic] = []
                         parsed.reserveCapacity(orderedItems.count)

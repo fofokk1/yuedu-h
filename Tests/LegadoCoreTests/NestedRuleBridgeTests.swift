@@ -231,4 +231,48 @@ private final class NestedCancellationLoader: JavaScriptNetworkLoading, @uncheck
         if first, gate.wait(timeout: .now() + 10) != .success { throw URLError(.timedOut) }
         return .init(data: Data("response".utf8), statusCode: 200, headers: [:], finalURL: request.url!)
     }
+
+    @Test func nestedRuleHonorsDirectTimeoutAndCancellation() async throws {
+        let clock = ContinuousClock()
+        let started = clock.now
+        #expect(throws: RuleExecutionTimeoutError.self) {
+            try RuleExecutionWorker.nestedRule(timeout: 0.015) {
+                Thread.sleep(forTimeInterval: 0.15)
+                return 1
+            }
+        }
+        #expect(started.duration(to: clock.now) < .milliseconds(250))
+
+        let cancellation = RuleExecutionCancellation()
+        let task = Task { () -> Int in
+            try RuleExecutionWorker.nestedRule(timeout: 5, cancellation: cancellation) {
+                Thread.sleep(forTimeInterval: 0.15)
+                return 1
+            }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        let cancelStarted = clock.now
+        cancellation.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("nested rule should have been cancelled")
+        } catch is CancellationError {
+            // Expected.
+        }
+        #expect(cancelStarted.duration(to: clock.now) < .milliseconds(250))
+    }
+
+    @Test func nestedJavaScriptRuleIsStoppedByOuterDeadline() async {
+        var context = RuleExecutionContext()
+        context.requestTimeout = 0.02
+        let clock = ContinuousClock()
+        let started = clock.now
+        let result = await RuleEngine().evaluate(
+            "@js:java.getString('@js:const end=Date.now()+300; while(Date.now()<end){}; \"done\"')",
+            in: .null,
+            context: context
+        )
+        #expect(result.diagnostics.contains { $0.code == "rule.resource_limit" })
+        #expect(started.duration(to: clock.now) < .milliseconds(250))
+    }
 }
