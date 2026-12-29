@@ -109,7 +109,7 @@ struct ReadingGoalTests {
         let service = ReadingActivityService()
         let record = ReadRecord(
             deviceId: "a", bookName: "书", readTime: 120 * 60_000,
-            dailyReadTimes: ["2026-12-29": 30 * 60_000, "2026-12-28": 90 * 60_000]
+            dailyReadTimes: ["2026-12-29": Int64(30 * 60_000), "2026-12-28": Int64(90 * 60_000)]
         )
         let progress = service.goalProgress(
             [record], goal: ReadingGoal(dailyGoalMinutes: 60), now: now, calendar: calendar
@@ -129,7 +129,7 @@ struct ReadingGoalTests {
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 23)))
         let service = ReadingActivityService()
         let exceeded = service.goalProgress(
-            [ReadRecord(deviceId: "a", bookName: "书", dailyReadTimes: ["2026-12-29": 90 * 60_000])],
+            [ReadRecord(deviceId: "a", bookName: "书", dailyReadTimes: ["2026-12-29": Int64(90 * 60_000)])],
             goal: ReadingGoal(dailyGoalMinutes: 60), now: now, calendar: calendar
         )
         #expect(exceeded.fraction == 1.5)
@@ -138,7 +138,7 @@ struct ReadingGoalTests {
         #expect(exceeded.remainingReadTime == 0)
 
         let almost = service.goalProgress(
-            [ReadRecord(deviceId: "a", bookName: "书", dailyReadTimes: ["2026-12-29": 60 * 60_000 - 1])],
+            [ReadRecord(deviceId: "a", bookName: "书", dailyReadTimes: ["2026-12-29": Int64(60 * 60_000 - 1)])],
             goal: ReadingGoal(dailyGoalMinutes: 60), now: now, calendar: calendar
         )
         #expect(almost.percent == 99)
@@ -153,7 +153,7 @@ struct ReadingGoalTests {
         let service = ReadingActivityService()
         let record = ReadRecord(
             deviceId: "a", bookName: "书",
-            dailyReadTimes: ["2026-03-08": 120 * 60_000, "2026-03-09": 60_000]
+            dailyReadTimes: ["2026-03-08": Int64(120 * 60_000), "2026-03-09": Int64(60_000)]
         )
         let before = service.goalProgress(
             [record], goal: ReadingGoal(dailyGoalMinutes: 30),

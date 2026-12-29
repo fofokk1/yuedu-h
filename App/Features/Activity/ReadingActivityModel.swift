@@ -78,11 +78,13 @@ final class ReadingActivityModel: ObservableObject {
         }
     }
     @Published private(set) var readRecords: [ReadRecord] = []
+    @Published private(set) var goal = ReadingGoal()
     @Published private(set) var errorMessage: String?
 
     private let repository: any ReadingActivityRepository
     private let service = ReadingActivityService()
     private let deviceID: String
+    private let goalDefaults: UserDefaults
     private var sessions: [String: Date] = [:]
     private var bookmarkSaveTask: Task<Bool, Never>?
     private var bookmarkSaveGeneration = 0
@@ -93,9 +95,14 @@ final class ReadingActivityModel: ObservableObject {
     private var persistedRecords: [ReadRecord] = []
     private var hasLoadedRecords = false
 
-    init(repository: any ReadingActivityRepository, deviceID: String) {
+    init(
+        repository: any ReadingActivityRepository,
+        deviceID: String,
+        goalDefaults: UserDefaults = .standard
+    ) {
         self.repository = repository
         self.deviceID = deviceID
+        self.goalDefaults = goalDefaults
     }
 
     static func live() -> ReadingActivityModel {
@@ -129,6 +136,45 @@ final class ReadingActivityModel: ObservableObject {
 
     var summaries: [ReadRecordSummary] { service.summaries(readRecords) }
     var statistics: ReadingStatistics { service.statistics(readRecords) }
+    var goalProgress: ReadingGoalProgress { service.goalProgress(readRecords, goal: goal) }
+
+    func rankItems(limit: Int? = nil) -> [ReadingRankItem] {
+        service.rankItems(readRecords, limit: limit)
+    }
+
+    @discardableResult
+    func saveGoal(_ goal: ReadingGoal) -> Bool {
+        let normalized = ReadingGoal(
+            userName: goal.userName,
+            avatar: goal.avatar,
+            dailyGoalMinutes: goal.dailyGoalMinutes
+        )
+        guard ReadingGoalStore.save(normalized, to: goalDefaults) else {
+            errorMessage = "无法保存阅读目标，请稍后重试"
+            return false
+        }
+        self.goal = normalized
+        publishWidgetSnapshot()
+        return true
+    }
+
+    /// 供 Widget 和回归测试共用的快照构造入口。
+    func makeWidgetSnapshot(now: Date = Date()) -> ReadingWidgetSnapshot {
+        let stats = statistics
+        return ReadingWidgetSnapshot(
+            userName: goal.userName,
+            avatar: goal.avatar,
+            dailyGoalMinutes: goal.dailyGoalMinutes,
+            todayReadTime: stats.todayReadTime,
+            totalReadTime: stats.totalReadTime,
+            bookCount: stats.bookCount,
+            currentStreak: stats.currentStreak,
+            topBooks: rankItems(limit: 5).map {
+                ReadingWidgetSnapshot.RankBook(bookName: $0.bookName, readTime: $0.readTime)
+            },
+            updatedAt: now
+        )
+    }
 
     func summaries(searchKey: String, sortMode: Int) -> [ReadRecordSummary] {
         service.displayedSummaries(readRecords, searchKey: searchKey, sortMode: sortMode)
@@ -148,9 +194,11 @@ final class ReadingActivityModel: ObservableObject {
     }
 
     func load() async {
+        goal = ReadingGoalStore.load(from: goalDefaults)
         async let bookmarksLoaded = loadBookmarks(force: true)
         async let recordsLoaded = loadRecords(force: true)
         _ = await (bookmarksLoaded, recordsLoaded)
+        publishWidgetSnapshot()
     }
 
     // Each write replaces one complete collection. Load its baseline before
@@ -372,7 +420,9 @@ final class ReadingActivityModel: ObservableObject {
             await previous?.value
             do {
                 try await repository.saveReadRecords(updated)
-                self?.persistedRecords = updated
+                guard let self else { return }
+                self.persistedRecords = updated
+                if self.recordSaveGeneration == generation { self.publishWidgetSnapshot() }
             } catch {
                 guard let self else { return }
                 if recordSaveGeneration == generation, !preserveOnFailure { readRecords = persistedRecords }
@@ -382,6 +432,13 @@ final class ReadingActivityModel: ObservableObject {
         recordSaveTask = save
         await save.value
         if recordSaveGeneration == generation { recordSaveTask = nil }
+    }
+
+    private func publishWidgetSnapshot() {
+        #if os(iOS)
+        guard ReadingWidgetSnapshot.save(makeWidgetSnapshot()) else { return }
+        ReadingWidgetSnapshot.reloadWidgets()
+        #endif
     }
 
     private func excerpt(_ content: String, around position: Int) -> String {

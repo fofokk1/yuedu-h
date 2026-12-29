@@ -123,6 +123,7 @@
 		F61000000000000000000001 /* ChapterResegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62000000000000000000001 /* ChapterResegmenter.swift */; };
 		C1000000000000000000001A /* ReplaceRuleRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000001A /* ReplaceRuleRepository.swift */; };
 		C1000000000000000000001B /* ReadingActivityRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000001B /* ReadingActivityRepository.swift */; };
+		F0A100000000000000000005 /* ReadingGoal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A200000000000000000008 /* ReadingGoal.swift */; };
 		C1000000000000000000001C /* ChapterContentCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000001C /* ChapterContentCache.swift */; };
 		B80B56753C8ADF5680A5528E /* OfflineEditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B0934C0F9B51BE778994ECF /* OfflineEditions.swift */; };
 		C1000000000000000000001D /* BookChapterRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000001D /* BookChapterRepository.swift */; };
@@ -219,7 +220,25 @@
 		AF1000000000000000000009 /* MCPHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000009 /* MCPHandler.swift */; };
 		AF100000000000000000000A /* LocalAPIRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF200000000000000000000A /* LocalAPIRouter.swift */; };
 		AF100000000000000000000B /* LocalServerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF200000000000000000000B /* LocalServerView.swift */; };
+		F0A100000000000000000001 /* ReadingWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A200000000000000000001 /* ReadingWidgetSnapshot.swift */; };
+		F0A100000000000000000002 /* ReadingWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A200000000000000000001 /* ReadingWidgetSnapshot.swift */; };
+		F0A100000000000000000003 /* LegadoWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A200000000000000000002 /* LegadoWidget.swift */; };
+		F0A100000000000000000004 /* LegadoWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F0A200000000000000000005 /* LegadoWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F0A300000000000000000005 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F0A100000000000000000004 /* LegadoWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		DA2000000000000000000002 /* AppearanceContrastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/LegadoReaderTests/AppearanceContrastTests.swift; sourceTree = SOURCE_ROOT; };
@@ -339,6 +358,7 @@
 		F62000000000000000000001 /* ChapterResegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterResegmenter.swift; sourceTree = "<group>"; };
 		C2000000000000000000001A /* ReplaceRuleRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplaceRuleRepository.swift; sourceTree = "<group>"; };
 		C2000000000000000000001B /* ReadingActivityRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingActivityRepository.swift; sourceTree = "<group>"; };
+		F0A200000000000000000008 /* ReadingGoal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingGoal.swift; sourceTree = "<group>"; };
 		C2000000000000000000001C /* ChapterContentCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterContentCache.swift; sourceTree = "<group>"; };
 		3B0934C0F9B51BE778994ECF /* OfflineEditions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineEditions.swift; sourceTree = "<group>"; };
 		C2000000000000000000001D /* BookChapterRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookChapterRepository.swift; sourceTree = "<group>"; };
@@ -432,6 +452,13 @@
 		AF2000000000000000000009 /* MCPHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPHandler.swift; sourceTree = "<group>"; };
 		AF200000000000000000000A /* LocalAPIRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalAPIRouter.swift; sourceTree = "<group>"; };
 		AF200000000000000000000B /* LocalServerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalServerView.swift; sourceTree = "<group>"; };
+		F0A200000000000000000001 /* ReadingWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingWidgetSnapshot.swift; sourceTree = "<group>"; };
+		F0A200000000000000000002 /* LegadoWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegadoWidget.swift; sourceTree = "<group>"; };
+		F0A200000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F0A200000000000000000004 /* LegadoWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LegadoWidget.entitlements; sourceTree = "<group>"; };
+		F0A200000000000000000005 /* LegadoWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LegadoWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0A200000000000000000006 /* Legado.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Legado.entitlements; sourceTree = "<group>"; };
+		F0A200000000000000000007 /* LegadoCloud.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LegadoCloud.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -448,6 +475,13 @@
                 F10000000000000000000005 /* ReadiumStreamer in Frameworks */,
                 F10000000000000000000004 /* ReadiumShared in Frameworks */,
                 F10000000000000000000007 /* LegadoSherpaOnnx in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A300000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -478,6 +512,7 @@
 				A20000000000000000000024 /* txtTocRule.json */,
 				A20000000000000000000025 /* retiredHttpTTS.json */,
 				3011055A3A98488DB4546484 /* MsEdgeTTS-SecMsGec.js */,
+				F0A300000000000000000001 /* Widget */,
 				D40000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -503,6 +538,8 @@
 				A30000000000000000000009 /* RSS Feature */,
 				A3000000000000000000000A /* TTS Feature */,
 				A20000000000000000000005 /* Info.plist */,
+				F0A200000000000000000006 /* Legado.entitlements */,
+				F0A200000000000000000007 /* LegadoCloud.entitlements */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -608,6 +645,7 @@
 				F21000000000000000000001 /* FileManagementView.swift */,
 				B82000000000000000000001 /* ReadingCopySheet.swift */,
 				A20000000000000000000012 /* ReadingActivityModel.swift */,
+				F0A200000000000000000001 /* ReadingWidgetSnapshot.swift */,
 				A20000000000000000000013 /* ReadingHistoryView.swift */,
 				A20000000000000000000014 /* CacheManagementView.swift */,
 				A2000000000000000000002D /* ReadingStatisticsView.swift */,
@@ -652,6 +690,7 @@
 				C20000000000000000000001 /* BookSource.swift */,
 				C20000000000000000000002 /* BookSourceRules.swift */,
 				C20000000000000000000003 /* LibraryModels.swift */,
+				F0A200000000000000000008 /* ReadingGoal.swift */,
 				C20000000000000000000007 /* SearchBook.swift */,
 				C20000000000000000000015 /* ExploreKind.swift */,
 				C20000000000000000000024 /* RSSModels.swift */,
@@ -862,6 +901,7 @@
 			isa = PBXGroup;
 			children = (
 				D20000000000000000000001 /* Legado.app */,
+				F0A200000000000000000005 /* LegadoWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -899,6 +939,16 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		F0A300000000000000000001 /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				F0A200000000000000000002 /* LegadoWidget.swift */,
+				F0A200000000000000000003 /* Info.plist */,
+				F0A200000000000000000004 /* LegadoWidget.entitlements */,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -922,9 +972,12 @@
 				D30000000000000000000001 /* Frameworks */,
 				D30000000000000000000003 /* Resources */,
 				EFD000000000000000000001 /* Prepare Readium scripts for iOS 15 */,
+				F0A300000000000000000005 /* Embed App Extensions */,
 			);
 			buildRules = ();
-			dependencies = ();
+			dependencies = (
+				F0A800000000000000000001 /* PBXTargetDependency */,
+			);
 			name = Legado;
 			packageProductDependencies = (
 				F20000000000000000000001 /* SwiftSoup */,
@@ -939,15 +992,33 @@
 			productReference = D20000000000000000000001 /* Legado.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F0A500000000000000000001 /* LegadoWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0A600000000000000000001 /* Build configuration list for PBXNativeTarget "LegadoWidget" */;
+			buildPhases = (
+				F0A300000000000000000004 /* Sources */,
+				F0A300000000000000000002 /* Frameworks */,
+				F0A300000000000000000003 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+			);
+			name = LegadoWidget;
+			productName = LegadoWidget;
+			productReference = F0A200000000000000000005 /* LegadoWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXContainerItemProxy section */
 		B90000000000000000000050 = {isa = PBXContainerItemProxy; containerPortal = D70000000000000000000001; proxyType = 1; remoteGlobalIDString = D50000000000000000000001; remoteInfo = Legado; };
         B90000000000000000000030 = {isa = PBXContainerItemProxy; containerPortal = D70000000000000000000001; proxyType = 1; remoteGlobalIDString = D50000000000000000000001; remoteInfo = Legado; };
+		F0A900000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = D70000000000000000000001; proxyType = 1; remoteGlobalIDString = F0A500000000000000000001; remoteInfo = LegadoWidget; };
 /* End PBXContainerItemProxy section */
 /* Begin PBXTargetDependency section */
 		B80000000000000000000050 = {isa = PBXTargetDependency; target = D50000000000000000000001; targetProxy = B90000000000000000000050; };
         B80000000000000000000030 = {isa = PBXTargetDependency; target = D50000000000000000000001; targetProxy = B90000000000000000000030; };
+		F0A800000000000000000001 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = F0A500000000000000000001; targetProxy = F0A900000000000000000001; };
 /* End PBXTargetDependency section */
 
 /* Begin PBXProject section */
@@ -960,6 +1031,7 @@
 				TargetAttributes = {
                     B50000000000000000000050 = {CreatedOnToolsVersion = 26.1; TestTargetID = D50000000000000000000001; };
 					D50000000000000000000001 = { CreatedOnToolsVersion = 26.1; };
+					F0A500000000000000000001 = { CreatedOnToolsVersion = 26.1; };
 				};
 			};
 			buildConfigurationList = D60000000000000000000001 /* Build configuration list for PBXProject "Legado" */;
@@ -978,7 +1050,7 @@
 			productRefGroup = D40000000000000000000002 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (D50000000000000000000001 /* Legado */, B50000000000000000000030 /* LegadoReaderTests */, B50000000000000000000050 /* LegadoReaderUITests */);
+			targets = (D50000000000000000000001 /* Legado */, F0A500000000000000000001 /* LegadoWidget */, B50000000000000000000030 /* LegadoReaderTests */, B50000000000000000000050 /* LegadoReaderUITests */);
 		};
 /* End PBXProject section */
 
@@ -998,6 +1070,13 @@
                 6AA495C0D21A415CBBAA0372 /* MsEdgeTTS-SecMsGec.js in Resources */,
                 89F2DAD27EC54279A0715403 /* MsEdgeTTS-LICENSE.txt in Resources */,
 				A1000000000000000000001E /* retiredHttpTTS.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A300000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1113,6 +1192,7 @@
 				A1000000000000000000000F /* ReplaceRuleLibraryModel.swift in Sources */,
 				A10000000000000000000010 /* ReplaceRuleManagementView.swift in Sources */,
 				A10000000000000000000011 /* ReadingActivityModel.swift in Sources */,
+				F0A100000000000000000001 /* ReadingWidgetSnapshot.swift in Sources */,
 				A10000000000000000000012 /* ReadingHistoryView.swift in Sources */,
 				F11000000000000000000001 /* FileManagementView.swift in Sources */,
 				B81000000000000000000001 /* ReadingCopySheet.swift in Sources */,
@@ -1187,6 +1267,7 @@
 				F61000000000000000000001 /* ChapterResegmenter.swift in Sources */,
 				C1000000000000000000001A /* ReplaceRuleRepository.swift in Sources */,
 				C1000000000000000000001B /* ReadingActivityRepository.swift in Sources */,
+				F0A100000000000000000005 /* ReadingGoal.swift in Sources */,
 				C1000000000000000000001C /* ChapterContentCache.swift in Sources */,
 				B80B56753C8ADF5680A5528E /* OfflineEditions.swift in Sources */,
 				C1000000000000000000001D /* BookChapterRepository.swift in Sources */,
@@ -1212,6 +1293,15 @@
 				C1000000000000000000002C /* RSSSourceDebugger.swift in Sources */,
 				C1000000000000000000002E /* HttpTTSService.swift in Sources */,
 				D91000000000000000000004 /* DialogueScript.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A300000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0A100000000000000000002 /* ReadingWidgetSnapshot.swift in Sources */,
+				F0A100000000000000000003 /* LegadoWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1255,6 +1345,7 @@
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				ENABLE_TESTABILITY = YES;
+				LEGADO_CLOUD_ENTITLEMENTS = App/Legado.entitlements;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1270,6 +1361,7 @@
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
+				LEGADO_CLOUD_ENTITLEMENTS = App/Legado.entitlements;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LEGADO_SDK_$(SDK_VERSION_ACTUAL)";
@@ -1323,6 +1415,46 @@
 			};
 			name = Release;
 		};
+		F0A700000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widget/LegadoWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yueduh.reader.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0A700000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widget/LegadoWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yueduh.reader.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1337,6 +1469,15 @@
 		D60000000000000000000002 /* Build configuration list for PBXNativeTarget "Legado" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (E10000000000000000000003 /* Debug */, E10000000000000000000004 /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0A600000000000000000001 /* Build configuration list for PBXNativeTarget "LegadoWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0A700000000000000000005 /* Debug */,
+				F0A700000000000000000006 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};

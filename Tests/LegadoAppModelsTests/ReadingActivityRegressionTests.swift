@@ -338,6 +338,96 @@ struct ReadingActivityRegressionTests {
         let matched = bookHighlights.filter { $0.resolvedChapterIndex(in: shiftedChapters) == 2 }
         #expect(matched == [saved])
     }
+
+    @Test func widgetSnapshotPersistsSanitizedValuesAndFallsBackOnCorruption() throws {
+        let suite = "ReadingWidgetSnapshotTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(ReadingWidgetSnapshot.load(from: defaults) == .empty)
+        defaults.set(Data("not json".utf8), forKey: ReadingWidgetSnapshot.defaultsKey)
+        #expect(ReadingWidgetSnapshot.load(from: defaults) == .empty)
+
+        let snapshot = ReadingWidgetSnapshot(
+            userName: "  夜读人  ",
+            avatar: " \n ",
+            dailyGoalMinutes: 9_999,
+            todayReadTime: -5,
+            totalReadTime: -10,
+            bookCount: -2,
+            currentStreak: -3,
+            topBooks: [
+                .init(bookName: "", readTime: 100),
+                .init(bookName: "无效", readTime: 0),
+                .init(bookName: "一", readTime: 7),
+                .init(bookName: "二", readTime: 6),
+                .init(bookName: "三", readTime: 5),
+                .init(bookName: "四", readTime: 4),
+                .init(bookName: "五", readTime: 3),
+                .init(bookName: "六", readTime: 2)
+            ],
+            updatedAt: Date(timeIntervalSince1970: 1_234)
+        )
+        #expect(snapshot.userName == "夜读人")
+        #expect(snapshot.avatar == nil)
+        #expect(snapshot.dailyGoalMinutes == ReadingGoal.maximumDailyGoalMinutes)
+        #expect(snapshot.todayReadTime == 0)
+        #expect(snapshot.totalReadTime == 0)
+        #expect(snapshot.bookCount == 0)
+        #expect(snapshot.currentStreak == 0)
+        #expect(snapshot.topBooks.map(\.bookName) == ["一", "二", "三", "四", "五"])
+
+        #expect(ReadingWidgetSnapshot.save(snapshot, to: defaults))
+        #expect(ReadingWidgetSnapshot.load(from: defaults) == snapshot)
+    }
+
+    @Test func widgetSnapshotResetsTodayDurationAtLocalMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        let day = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 12)))
+        let snapshot = ReadingWidgetSnapshot(todayReadTime: 42_000, updatedAt: day)
+
+        #expect(snapshot.todayReadTime(on: day.addingTimeInterval(3_600), calendar: calendar) == 42_000)
+        let nextDay = try #require(calendar.date(byAdding: .day, value: 1, to: day))
+        #expect(snapshot.todayReadTime(on: nextDay, calendar: calendar) == 0)
+    }
+
+    @Test func readingGoalAndRankFlowIntoWidgetSnapshotAndPersist() async throws {
+        let suite = "ReadingActivityWidgetModelTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let repository = InMemoryReadingActivityRepository(records: [
+            ReadRecord(deviceId: "test", bookName: "Beta", readTime: 300_000),
+            ReadRecord(deviceId: "test", bookName: "Alpha", readTime: 600_000)
+        ])
+        let model = ReadingActivityModel(
+            repository: repository,
+            deviceID: "test",
+            goalDefaults: defaults
+        )
+        await model.load()
+        #expect(model.goal == ReadingGoal())
+        #expect(model.saveGoal(ReadingGoal(userName: " 夜读人 ", avatar: "  ", dailyGoalMinutes: 45)))
+
+        let snapshot = model.makeWidgetSnapshot(now: Date(timeIntervalSince1970: 1_234))
+        #expect(snapshot.userName == "夜读人")
+        #expect(snapshot.avatar == nil)
+        #expect(snapshot.dailyGoalMinutes == 45)
+        #expect(snapshot.totalReadTime == 900_000)
+        #expect(snapshot.bookCount == 2)
+        #expect(snapshot.topBooks.map(\.bookName) == ["Alpha", "Beta"])
+        #expect(snapshot.topBooks.map(\.readTime) == [600_000, 300_000])
+        #expect(snapshot.updatedAt == Date(timeIntervalSince1970: 1_234))
+
+        let reloaded = ReadingActivityModel(
+            repository: repository,
+            deviceID: "test",
+            goalDefaults: defaults
+        )
+        await reloaded.load()
+        #expect(reloaded.goal == ReadingGoal(userName: "夜读人", dailyGoalMinutes: 45))
+    }
 }
 
 private actor PausedActivityRepository: ReadingActivityRepository {

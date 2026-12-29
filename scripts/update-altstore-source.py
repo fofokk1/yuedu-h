@@ -33,9 +33,12 @@ def make_source(ipa: Path, release: dict, repository: str, branch: str) -> dict:
         info_paths = [name for name in names if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
         if len(info_paths) != 1:
             raise ValueError("Expected exactly one app in Payload")
-        if any("/_CodeSignature/" in name or name.endswith("/embedded.mobileprovision")
-               or ".appex/" in name for name in names):
-            raise ValueError("Use an unsigned IPA without extensions; signed apps need an entitlement audit")
+        if any(
+            "/_CodeSignature/" in name
+            or name.endswith(("/embedded.mobileprovision", "/embedded.provisionprofile"))
+            for name in names
+        ):
+            raise ValueError("Use an unsigned IPA without signing resources or provisioning profiles")
         info = plistlib.loads(archive.read(info_paths[0]))
     for key in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "MinimumOSVersion"):
         if not isinstance(info.get(key), str) or not info[key] or "$(" in info[key]:

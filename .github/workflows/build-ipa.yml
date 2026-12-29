@@ -86,7 +86,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEBUG_INFORMATION_FORMAT=dwarf \
             GCC_GENERATE_DEBUGGING_SYMBOLS=NO SWIFT_SERIALIZE_DEBUGGING_OPTIONS=NO COMPILER_INDEX_STORE_ENABLE=NO \
             "OTHER_SWIFT_FLAGS=$swift" "OTHER_CFLAGS=$clang" "OTHER_CPLUSPLUSFLAGS=$clang" build
-          git diff --exit-code -- App Sources Legado.xcodeproj
+          git diff --exit-code -- App Sources Legado.xcodeproj Widget
 
       - name: Verify and package unsigned IPA
         shell: bash
@@ -100,12 +100,23 @@ jobs:
           app=Payload/Legado.app
           mkdir -p Payload
           ditto Derived/Build/Products/Release-iphoneos/Legado.app "$app"
+          widget="$app/PlugIns/LegadoWidget.appex"
+          test -d "$widget"
+          test -f "$widget/Info.plist"
+          test -f "$widget/LegadoWidget"
           xcrun strip -S "$app/Legado"
+          xcrun strip -S "$widget/LegadoWidget"
           xcrun vtool -show-build "$app/Legado"
+          xcrun vtool -show-build "$widget/LegadoWidget"
           test "$(xcrun lipo -archs "$app/Legado")" = arm64
+          test "$(xcrun lipo -archs "$widget/LegadoWidget")" = arm64
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
           if codesign -dv "$app" 2>/dev/null; then
             echo "Expected an unsigned app, but codesign found a signature." >&2
+            exit 1
+          fi
+          if codesign -dv "$widget" 2>/dev/null; then
+            echo "Expected an unsigned app extension, but codesign found a signature." >&2
             exit 1
           fi
           python3 - <<'PY'
@@ -122,6 +133,13 @@ jobs:
           assert info["CFBundleShortVersionString"] == os.environ["APP_VERSION"]
           assert info["CFBundleVersion"] == os.environ["APP_BUILD"]
           assert info["MinimumOSVersion"] == "15.0", info.get("MinimumOSVersion")
+          widget = app / "PlugIns/LegadoWidget.appex"
+          widget_info = plistlib.loads((widget / "Info.plist").read_bytes())
+          assert widget_info["CFBundleIdentifier"] == "com.yueduh.reader.widget"
+          assert widget_info["CFBundleShortVersionString"] == os.environ["APP_VERSION"]
+          assert widget_info["CFBundleVersion"] == os.environ["APP_BUILD"]
+          assert widget_info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
+          assert (widget / widget_info["CFBundleExecutable"]).is_file()
           assert "iCloud.com.yueduh.reader" in info.get("NSUbiquitousContainers", {})
           schemes = {
               scheme

@@ -95,14 +95,19 @@ class AltStoreSourceTests(unittest.TestCase):
         del self.release["assets"][0]["digest"]
         self.assertEqual(self.generate()["apps"][0]["version"], "1.2.3")
 
-    def test_rejects_packages_needing_an_entitlement_audit(self):
+    def test_rejects_signing_resources_and_provisioning_profiles(self):
         for extra in ("Payload/Reader.app/_CodeSignature/CodeResources",
                       "Payload/Reader.app/embedded.mobileprovision",
-                      "Payload/Reader.app/PlugIns/Widget.appex/Info.plist"):
+                      "Payload/Reader.app/embedded.provisionprofile"):
             with self.subTest(extra=extra):
                 self.write_ipa(extra)
-                with self.assertRaisesRegex(ValueError, "entitlement audit"):
+                with self.assertRaisesRegex(ValueError, "signing resources"):
                     self.generate()
+
+    def test_accepts_an_unsigned_app_extension(self):
+        self.write_ipa("Payload/Reader.app/PlugIns/LegadoWidget.appex/Info.plist")
+        source = self.generate()
+        self.assertEqual(source["apps"][0]["bundleIdentifier"], "com.yueduh.reader")
 
     def test_rejects_unresolved_build_metadata(self):
         self.info["CFBundleVersion"] = "$(CURRENT_PROJECT_VERSION)"

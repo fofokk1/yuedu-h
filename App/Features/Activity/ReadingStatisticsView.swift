@@ -12,9 +12,13 @@ struct ReadingStatisticsView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var durationFontSize = 42
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.sizeCategory) private var sizeCategory
+    @State private var showsGoalEditor = false
+    @State private var showsAllRanks = false
 
     var body: some View {
         let stats = activity.statistics
+        let goalProgress = activity.goalProgress
+        let ranks = activity.rankItems()
         let days = activity.heatmapDays()
         GeometryReader { geometry in
             let width = min(640, geometry.size.width - 40)
@@ -22,7 +26,9 @@ struct ReadingStatisticsView: View {
                 VStack(spacing: 18) {
                     header
                     todayCard(stats, width: width)
+                    goalCard(goalProgress)
                     overviewGrid(stats)
+                    rankingCard(ranks)
                     ReadingHeatmapCard(days: days, stats: stats, width: width)
                     weeklyCard(stats, chartHeight: max(96, min(148, geometry.size.height - 650)))
                     historyLink
@@ -36,6 +42,11 @@ struct ReadingStatisticsView: View {
         }
         .background(ReadingTheme.canvas)
         .navigationBarHidden(true)
+        .sheet(isPresented: $showsGoalEditor) {
+            ReadingGoalEditorSheet(goal: activity.goal) { updated in
+                activity.saveGoal(updated)
+            }
+        }
     }
 
     private var header: some View {
@@ -113,6 +124,86 @@ struct ReadingStatisticsView: View {
         .accessibilityHidden(true)
     }
 
+    private func goalCard(_ progress: ReadingGoalProgress) -> some View {
+        let displayName = activity.goal.userName ?? "阅读者"
+        let fraction = min(max(progress.fraction, 0), 1)
+        return ReadingSoftCard {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    avatarView
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("每日阅读目标")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(displayName)
+                            .font(.headline)
+                            .foregroundStyle(ReadingTheme.ink)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button("设置目标") { showsGoalEditor = true }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .tint(ReadingTheme.accentFill)
+                        .accessibilityIdentifier("statistics.editGoal")
+                }
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("今日已读 \(duration(progress.todayReadTime, compact: true))")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(ReadingTheme.ink)
+                        Spacer()
+                        Text("\(progress.percent)%")
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(ReadingTheme.accent)
+                    }
+                    ProgressView(value: fraction, total: 1)
+                        .tint(ReadingTheme.accent)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("目标 \(progress.dailyGoalMinutes) 分钟")
+                        Spacer()
+                        Text(progress.isAchieved
+                             ? "今日目标已达成"
+                             : "还差 \(duration(progress.remainingReadTime, compact: true))")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .padding(18)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("statistics.goalCard")
+    }
+
+    @ViewBuilder
+    private var avatarView: some View {
+        let placeholder = Image(systemName: "person.crop.circle.fill")
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(.secondary)
+        if let avatar = activity.goal.avatar,
+           let url = URL(string: avatar),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            AsyncImage(url: url) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                placeholder
+            }
+            .frame(width: 44, height: 44)
+            .background(ReadingTheme.groupedCanvas, in: Circle())
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+        } else {
+            placeholder
+                .frame(width: 38, height: 38)
+                .padding(3)
+                .background(ReadingTheme.groupedCanvas, in: Circle())
+                .accessibilityHidden(true)
+        }
+    }
+
     private func overviewGrid(_ stats: ReadingStatistics) -> some View {
         ReadingSoftCard {
             VStack(spacing: 0) {
@@ -169,6 +260,72 @@ struct ReadingStatisticsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title)，\(value)")
+    }
+
+    private func rankingCard(_ ranks: [ReadingRankItem]) -> some View {
+        let visible = showsAllRanks ? ranks : Array(ranks.prefix(5))
+        return ReadingSoftCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("阅读排行", systemImage: "trophy")
+                        .font(.headline)
+                        .foregroundStyle(ReadingTheme.ink)
+                    Spacer()
+                    Text("按累计时长")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if ranks.isEmpty {
+                    Text("开始阅读后，这里会出现排行")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 54, alignment: .center)
+                } else {
+                    ForEach(Array(visible.indices), id: \.self) { index in
+                        let item = visible[index]
+                        HStack(spacing: 12) {
+                            Text("\(index + 1)")
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .foregroundStyle(index < 3 ? ReadingTheme.onAccent : ReadingTheme.accent)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    index < 3 ? ReadingTheme.accentFill : ReadingTheme.groupedCanvas,
+                                    in: Circle()
+                                )
+                            Text(item.bookName)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(ReadingTheme.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(duration(item.readTime, compact: true))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("第 \(index + 1) 名，\(item.bookName)，\(duration(item.readTime, compact: false))")
+                        if index < visible.count - 1 {
+                            Rectangle()
+                                .fill(ReadingTheme.separator.opacity(0.45))
+                                .frame(height: 0.5)
+                        }
+                    }
+                    if ranks.count > 5 {
+                        Button(showsAllRanks ? "收起" : "展开全部（共 \(ranks.count) 本）") {
+                            showsAllRanks.toggle()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ReadingTheme.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                    }
+                }
+            }
+            .padding(18)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("statistics.rankingCard")
     }
 
     private func weeklyCard(_ stats: ReadingStatistics, chartHeight: CGFloat) -> some View {
@@ -248,6 +405,84 @@ struct ReadingStatisticsView: View {
 
     private func weekday(_ date: Date) -> String {
         Self.weekdayFormatter.string(from: date)
+    }
+}
+
+private struct ReadingGoalEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let onSave: (ReadingGoal) -> Bool
+
+    @State private var userName: String
+    @State private var avatar: String
+    @State private var minutesText: String
+    @State private var validationMessage: String?
+    @State private var isSaving = false
+
+    init(goal: ReadingGoal, onSave: @escaping (ReadingGoal) -> Bool) {
+        self.onSave = onSave
+        _userName = State(initialValue: goal.userName ?? "")
+        _avatar = State(initialValue: goal.avatar ?? "")
+        _minutesText = State(initialValue: String(goal.dailyGoalMinutes))
+    }
+
+    var body: some View {
+        ReadingNavigationStack {
+            Form {
+                Section {
+                    TextField("用户名（可选）", text: $userName)
+                    ReadingTextField("头像 URL（可选）", text: $avatar, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                } header: {
+                    Text("个人信息")
+                } footer: {
+                    Text("头像支持 HTTP 或 HTTPS 图片地址，留空时使用默认图标。")
+                }
+                Section {
+                    TextField("每日目标（分钟）", text: $minutesText)
+                        .keyboardType(.numberPad)
+                } header: {
+                    Text("每日目标")
+                } footer: {
+                    if let validationMessage {
+                        Text(validationMessage)
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("可设置 1–1440 分钟，统计页和桌面小组件会同步更新。")
+                    }
+                }
+            }
+            .navigationTitle("阅读目标")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") { save() }
+                        .disabled(isSaving)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        guard !isSaving else { return }
+        let trimmedMinutes = minutesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let minutes = Int(trimmedMinutes),
+              (ReadingGoal.minimumDailyGoalMinutes...ReadingGoal.maximumDailyGoalMinutes).contains(minutes) else {
+            validationMessage = "请输入 1–1440 之间的整数分钟数"
+            return
+        }
+        isSaving = true
+        let goal = ReadingGoal(userName: userName, avatar: avatar, dailyGoalMinutes: minutes)
+        if onSave(goal) {
+            dismiss()
+        } else {
+            isSaving = false
+            validationMessage = "保存失败，请稍后重试"
+        }
     }
 }
 

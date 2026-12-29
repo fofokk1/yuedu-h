@@ -57,7 +57,7 @@ let package = Package(
                 "Reader/ReaderComicView.swift", "Reader/EPUBReaderView.swift", "Reader/EPUBIllustrationsView.swift", "Reader/ReaderTextView.swift", "Reader/ReaderPageTurn.swift", "Reader/ReaderScrollView.swift", "Reader/ReaderView.swift", "Reader/ReaderPresentationStages.swift"
             ],
             sources: [
-                "Activity/ReadingActivityModel.swift", "RSS/RSSLibraryModel.swift",
+                "Activity/ReadingActivityModel.swift", "Activity/ReadingWidgetSnapshot.swift", "RSS/RSSLibraryModel.swift",
                 "Explore/ExploreSourceViewModel.swift",
                 "Rules/RuleSubscriptionModel.swift",
                 "Sources/SourceLibraryModel.swift", "Sources/SourceInspection.swift", "Rules/ReplaceRuleLibraryModel.swift", "Search/SearchViewModel.swift",
