@@ -282,7 +282,7 @@ private final class RuleExecutionAbandonBox: @unchecked Sendable {
 
     func abandon(_ error: Error) {
         let handler = lock.withLock { () -> (@Sendable (Error) -> Void)? in
-            if let handler {
+            if let handler = self.handler {
                 self.handler = nil
                 return handler
             }
