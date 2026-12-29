@@ -145,9 +145,68 @@ public enum WebDAVPropfindParser {
         }
     }
 
+    /// Lists the files directly inside a WebDAV directory (`PROPFIND` Depth 1),
+    /// skipping the directory itself, sub-directories and entries outside it.
+    public static func parseLibraryEntries(from data: Data, directoryPath: String) throws -> [WebDAVLibraryEntry] {
+        let delegate = ParserDelegate(targetExtension: "")
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        guard parser.parse(), delegate.isMultistatus else {
+            throw WebDAVError.malformedListing
+        }
+        let directory = normalizedDirectoryPath(directoryPath)
+        var seen = Set<String>()
+        var entries: [WebDAVLibraryEntry] = []
+        for entry in delegate.entries where !entry.isDirectory {
+            guard !entry.fileName.isEmpty, entry.fileName != ".", entry.fileName != ".." else { continue }
+            // Some servers answer with paths relative to their base URL
+            // (`/LegadoLibrary/a.txt` while the collection is `/dav/LegadoLibrary/`).
+            let isRelativeName = !entry.href.contains("/") && !entry.href.contains(":")
+            let parent = parentDirectoryPath(ofHref: entry.href)
+            guard isRelativeName || parent == directory || directory.hasSuffix(parent) else { continue }
+            guard seen.insert(entry.fileName).inserted else { continue }
+            entries.append(WebDAVLibraryEntry(
+                fileName: entry.fileName,
+                href: entry.href,
+                sizeBytes: entry.sizeBytes,
+                lastModified: entry.lastModified
+            ))
+        }
+        return entries.sorted { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
+    }
+
+    private static func normalizedDirectoryPath(_ raw: String) -> String {
+        var path = (raw.removingPercentEncoding ?? raw).replacingOccurrences(of: "\\", with: "/")
+        if !path.hasPrefix("/") { path = "/" + path }
+        if !path.hasSuffix("/") { path += "/" }
+        return path
+    }
+
+    private static func parentDirectoryPath(ofHref href: String) -> String {
+        var raw = href
+        if let url = URL(string: href), url.scheme != nil, url.host != nil {
+            raw = url.path
+        } else if let cut = href.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            raw = String(href[..<cut])
+        }
+        let path = raw.removingPercentEncoding ?? raw
+        let normalized = path.hasPrefix("/") ? path : "/" + path
+        guard let slash = normalized.lastIndex(of: "/") else { return "/" }
+        return String(normalized[...slash])
+    }
+
     private final class ParserDelegate: NSObject, XMLParserDelegate {
+        struct RawEntry {
+            let fileName: String
+            let href: String
+            let sizeBytes: Int64
+            let lastModified: Date?
+            let isDirectory: Bool
+        }
+
         let targetExtension: String
         var backups: [WebDAVRemoteBackup] = []
+        var entries: [RawEntry] = []
         private(set) var isMultistatus = false
         private var sawRoot = false
 
@@ -231,10 +290,18 @@ public enum WebDAVPropfindParser {
         }
 
         private func finalizeResponse() {
-            guard !isCollection, !href.isEmpty, !href.hasSuffix("/") else { return }
+            guard !href.isEmpty else { return }
             let decodedPath = href.removingPercentEncoding ?? href
             let lastSegment = URL(fileURLWithPath: decodedPath).lastPathComponent
-            guard !lastSegment.isEmpty,
+            let directory = isCollection || href.hasSuffix("/")
+            entries.append(RawEntry(
+                fileName: lastSegment,
+                href: href,
+                sizeBytes: contentLength,
+                lastModified: lastModified,
+                isDirectory: directory
+            ))
+            guard !directory, !lastSegment.isEmpty,
                   URL(fileURLWithPath: lastSegment).pathExtension.lowercased() == targetExtension else {
                 return
             }
@@ -272,7 +339,7 @@ public enum WebDAVPropfindParser {
 
 /// Backup credentials and archives use system TLS validation, independently
 /// of the networking exceptions configured for book sources.
-private final class WebDAVSessionTransport: NSObject, HTTPTransport, URLSessionTaskDelegate {
+final class WebDAVSessionTransport: NSObject, HTTPTransport, URLSessionTaskDelegate {
     private let session = URLSession(configuration: .ephemeral)
 
     deinit {

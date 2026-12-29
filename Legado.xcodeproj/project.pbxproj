@@ -197,6 +197,9 @@
 		D81000000000000000000003 /* WebKitSourceExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82000000000000000000003 /* WebKitSourceExecutor.swift */; };
 		D81000000000000000000005 /* SpeechInterruptionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82000000000000000000005 /* SpeechInterruptionCoordinator.swift */; };
 		D81000000000000000000006 /* WebDAVClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82000000000000000000006 /* WebDAVClient.swift */; };
+		C10000000000000000000032 /* WebDAVLibraryClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000032 /* WebDAVLibraryClient.swift */; };
+		A10000000000000000000032 /* WebDAVLibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000032 /* WebDAVLibraryModel.swift */; };
+		A10000000000000000000033 /* WebDAVLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000033 /* WebDAVLibraryView.swift */; };
 		D81000000000000000000007 /* WebDAVBackupPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82000000000000000000007 /* WebDAVBackupPolicy.swift */; };
 		E91000000000000000000007 /* BackupStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92000000000000000000007 /* BackupStorage.swift */; };
 		D81000000000000000000008 /* WebDAVBackupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82000000000000000000008 /* WebDAVBackupModel.swift */; };
@@ -407,6 +410,9 @@
 		D82000000000000000000003 /* WebKitSourceExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebKitSourceExecutor.swift; sourceTree = "<group>"; };
 		D82000000000000000000005 /* SpeechInterruptionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechInterruptionCoordinator.swift; sourceTree = "<group>"; };
 		D82000000000000000000006 /* WebDAVClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVClient.swift; sourceTree = "<group>"; };
+		C20000000000000000000032 /* WebDAVLibraryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVLibraryClient.swift; sourceTree = "<group>"; };
+		A20000000000000000000032 /* WebDAVLibraryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVLibraryModel.swift; sourceTree = "<group>"; };
+		A20000000000000000000033 /* WebDAVLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVLibraryView.swift; sourceTree = "<group>"; };
 		D82000000000000000000007 /* WebDAVBackupPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVBackupPolicy.swift; sourceTree = "<group>"; };
 		E92000000000000000000007 /* BackupStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupStorage.swift; sourceTree = "<group>"; };
 		D82000000000000000000008 /* WebDAVBackupModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVBackupModel.swift; sourceTree = "<group>"; };
@@ -798,6 +804,7 @@
 			isa = PBXGroup;
 			children = (
 				D82000000000000000000006 /* WebDAVClient.swift */,
+				C20000000000000000000032 /* WebDAVLibraryClient.swift */,
 				D82000000000000000000007 /* WebDAVBackupPolicy.swift */,
 				E92000000000000000000007 /* BackupStorage.swift */,
 			);
@@ -869,6 +876,8 @@
 				EE84C9A84D096360A9A657E8 /* LocalBackupView.swift */,
 				D82000000000000000000008 /* WebDAVBackupModel.swift */,
 				D82000000000000000000009 /* WebDAVBackupView.swift */,
+				A20000000000000000000032 /* WebDAVLibraryModel.swift */,
+				A20000000000000000000033 /* WebDAVLibraryView.swift */,
 				E20000000000000000000005 /* DiagnosticLogView.swift */,
 				E20000000000000000000006 /* AboutView.swift */,
 				E20000000000000000000007 /* AppDiagnostics.swift */,
@@ -1048,6 +1057,8 @@
 				AD2F1902159E3B91DF586775 /* LocalBackupView.swift in Sources */,
 				D81000000000000000000008 /* WebDAVBackupModel.swift in Sources */,
 				D81000000000000000000009 /* WebDAVBackupView.swift in Sources */,
+				A10000000000000000000032 /* WebDAVLibraryModel.swift in Sources */,
+				A10000000000000000000033 /* WebDAVLibraryView.swift in Sources */,
 				910000000000000000000003 /* DiagnosticLog.swift in Sources */,
 				910000000000000000000002 /* HostsHTTPTransport.swift in Sources */,
 				910000000000000000000001 /* ApplicationSettings.swift in Sources */,
@@ -1150,6 +1161,7 @@
 				D81000000000000000000003 /* WebKitSourceExecutor.swift in Sources */,
 				D81000000000000000000005 /* SpeechInterruptionCoordinator.swift in Sources */,
 				D81000000000000000000006 /* WebDAVClient.swift in Sources */,
+				C10000000000000000000032 /* WebDAVLibraryClient.swift in Sources */,
 				D81000000000000000000007 /* WebDAVBackupPolicy.swift in Sources */,
 				E91000000000000000000007 /* BackupStorage.swift in Sources */,
 				C10000000000000000000010 /* BookSearchService.swift in Sources */,
