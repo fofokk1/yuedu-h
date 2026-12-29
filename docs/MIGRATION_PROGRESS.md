@@ -2,6 +2,17 @@
 
 > 提交前清理（2026-11-07）：按用户要求删除本次临时日志、xcresult、截图/附件、PR元数据快照、Kotlin对照执行临时目录及可再生编译产物/Python缓存，释放约2.14 GiB。下文原始日志路径为历史验证记录，现已清理；测试结论、失败经过及可重跑的测试/fixture仍保留。清理前后对267个已有及待提交项目文件做SHA-256核对，内容一致；随后仅补充本清理说明。Android只读副本、依赖源码缓存和此前的发布/设计/补丁资料保留。此次仅清理文件，未重新运行测试。
 
+## 2026-12-29 追加：P1 收尾的 GitHub Actions 与 unsigned IPA 验证
+
+按用户要求完成 P1 收尾，验证基于提交 `fc90a17a4bbafdfab58a05fa3a726aadddd60b0b`：
+
+- Core tests：run [52470861799](https://github.com/fofokk1/yuedu-h/actions/runs/52470861799) 第 2 次尝试成功；`swift test --disable-sandbox --no-parallel` 输出 `Test run with 999 tests passed after 52.204 seconds`。其中 7 项依赖真实书源/样本环境的测试按设计跳过，未将它们声称为通过。
+- unsigned IPA：run [52470892275](https://github.com/fofokk1/yuedu-h/actions/runs/52470892275) 第 2 次尝试成功，构建 job 在 `xcode-27` macOS runner 上于 2026-12-29 15:39:16–15:51:11（Asia/Shanghai）完成；产物为 `yuedu-h-v0.1.0-build1-unsigned.ipa`（30,627,589 字节）与 `SHA256SUMS`。
+- 本地独立校验：IPA 非零；`SHA256SUMS` 与实际文件一致，SHA-256 为 `c323c91fa1e591717df7e554a6dcfd8061b35e5cf94c47252c1203e873ae7b63`；ZIP 全量 CRC 测试通过（89 个条目）；包含 `Payload/Legado.app/Info.plist`；`CFBundleIdentifier=com.yueduh.reader`、`CFBundleDisplayName=阅读H`、`CFBundleShortVersionString=0.1.0`、`CFBundleVersion=1`、`MinimumOSVersion=15.0`、`DTSDKName=iphoneos27.1`；不含 `_CodeSignature`、`.mobileprovision` 或 `embedded.provisionprofile`。
+- 交付文件已复制到 [outputs 目录下的 unsigned IPA](../../../outputs/yuedu-h-v0.1.0-build1-unsigned.ipa)，同目录 `SHA256SUMS` 已同步更新。该文件未签名，需用户自行签名安装。
+- 上述两个 run 的第 1 次尝试均因 GitHub 未在约 15 分钟内分配 macOS runner 而自动取消（无 runner、无步骤执行），不是代码或测试失败；同一 run id 第 2 次尝试获得 runner 后均成功。
+- 验证边界：以上证明 GitHub Actions 的 macOS Core 测试/编译与 unsigned IPA 构建/打包通过；本轮 P1 新增范围未做 iOS 真机、模拟器交互、第三方真实书源或签名安装实测。`AUDIT-REMAINING` 仍保留。
+
 ## 2026-12-28 追加：P1 兼容性源码补完（PDF/MOBI/UMD/压缩包等）
 
 本轮按“先把其他完成了，CI 可以等会”的要求继续本地收尾，未 push、未触发或轮询 GitHub Actions，也未下载 IPA。改动覆盖 P1 本地格式、动态发现与规则执行保护：

@@ -11,6 +11,13 @@
 - 未找到适用于当前 iOS/Android 目录的 AGENTS.md。Android 原始源码不得修改。
 - 恢复时先读本文件、MIGRATION_TODO.md、MIGRATION_PROGRESS.md，再检查当前 diff 和关键测试；禁止把“文件存在”“模型字段存在”“编译成功”当成完整迁移。
 
+## 2026-12-29 追加：P1 CI 与 unsigned IPA 验证
+
+- 验证提交：`fc90a17a4bbafdfab58a05fa3a726aadddd60b0b`。GitHub Actions Core tests run [52470861799](https://github.com/fofokk1/yuedu-h/actions/runs/52470861799) 第 2 次尝试成功，`Test run with 999 tests passed after 52.204 seconds`，其中 7 项依赖真实书源/样本环境的测试按设计跳过。Build unsigned IPA run [52470892275](https://github.com/fofokk1/yuedu-h/actions/runs/52470892275) 第 2 次尝试成功，构建 job 于 15:39:16–15:51:11（Asia/Shanghai）在 `xcode-27` runner 完成。
+- 产物核验：`yuedu-h-v0.1.0-build1-unsigned.ipa` 为 30,627,589 字节；`SHA256SUMS` 与实测 SHA-256 `c323c91fa1e591717df7e554a6dcfd8061b35e5cf94c47252c1203e873ae7b63` 一致；ZIP CRC 全量测试通过（89 个条目）；包含 `Payload/Legado.app/Info.plist`，且 `CFBundleIdentifier=com.yueduh.reader`、`CFBundleDisplayName=阅读H`、`MinimumOSVersion=15.0`、`DTSDKName=iphoneos27.1`；无签名/provisioning 文件。
+- 验证范围：将 `CONTENT-006`、`NET-009`、`NET-011`、`NET-012`、`NET-013`、`SHELF-008`、`SEARCH-006`、`LOCAL-006` 从“已修改/待验证”更新为“已验证（仅 GitHub Actions macOS CI 测试与 unsigned IPA 构建；非真机、非第三方书源实测）”。P1 的 44 个功能项在声明范围内全部有 CI 验证；仍有 `NET-010`、`SHELF-009`、`SEARCH-007`、`RULE-001` 未完成，`AUDIT-REMAINING` 仍需真机/模拟器交互、真实第三方书源与未审模块的系统级调用链审计。
+- 边界：上述证据只覆盖云端 macOS 编译、Core 自动测试与未签名 IPA 打包；不等同于 Apple 签名/自签安装、iOS 15 真机实测、第三方书源实测或全项目迁移完成。两个 run 的第 1 次尝试因 GitHub 未分配 macOS runner 被取消，无 runner 和步骤执行，并非代码失败。
+
 ## 2026-12-28 追加：P1 源码范围与验证边界
 
 本轮按用户“先把其他完成了，CI 可以等会”的要求只在本地推进，未 push、未触发/轮询 GitHub Actions。下面记录源码追踪/实现范围；执行环境为 Windows，无 Xcode、PDFKit 与 iOS 运行时，**只完成源码静态检查，未完成真实编译、链接与系统级审计**。
