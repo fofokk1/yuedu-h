@@ -680,7 +680,7 @@ private struct InactiveWebScriptNetworkMock: JavaScriptNetworkLoading {
                         in: .null,
                         context: context
                     )
-                    #expect(result.diagnostics.contains { $0.code == "rule.resource_limit" })
+                    #expect(result.diagnostics.contains { $0.code == "rule.resource_limit" }, "diagnostics=\(result.diagnostics) values=\(result.values)")
                 }
             }
         }
