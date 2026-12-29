@@ -313,52 +313,9 @@ private final class RuleExecutionSyncResult<Value: Sendable>: @unchecked Sendabl
     }
 }
 
-/// Opt-in diagnostic tracing for hard rule deadlines.
-/// Temporary instrumentation used while investigating timeout delivery latency.
-/// When LEGADO_RULE_TIMING_FILE names a writable path, each event is appended
-/// to that file; otherwise every entry point is a no-op.
-enum RuleTimeoutTrace {
-    static let handle: FileHandle? = {
-        guard let path = ProcessInfo.processInfo.environment["LEGADO_RULE_TIMING_FILE"], !path.isEmpty else {
-            return nil
-        }
-        let manager = FileManager.default
-        if !manager.fileExists(atPath: path) {
-            manager.createFile(atPath: path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: path) else { return nil }
-        handle.seekToEndOfFile()
-        return handle
-    }()
-    private final class Counter: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = 0
-
-        func next() -> Int {
-            lock.withLock {
-                value += 1
-                return value
-            }
-        }
-    }
-
-    private static let counter = Counter()
-    private static let origin = DispatchTime.now().uptimeNanoseconds
-
-    static var identifier: Int { counter.next() }
-
-    static func log(_ message: @autoclosure () -> String) {
-        guard let handle else { return }
-        let elapsed = (DispatchTime.now().uptimeNanoseconds &- origin) / 1_000_000
-        let line = "[rule-timing pid=\(ProcessInfo.processInfo.processIdentifier) \(elapsed)ms] \(message())\n"
-        handle.write(Data(line.utf8))
-    }
-}
-
 /// Fires attempt deadlines from a dedicated high-priority thread. The caller
-/// does not submit work until this thread is running, and the scheduler claims
-/// expired attempts without spawning replacement workers inline, so a loaded
-/// CI runner cannot delay a batch of deadlines behind thread creation.
+/// does not submit work until this thread is running, and expired deadlines are
+/// serviced in deadline order independent of the worker pools.
 private final class RuleExecutionTimeoutScheduler: @unchecked Sendable {
     static let shared = RuleExecutionTimeoutScheduler()
 
@@ -370,7 +327,7 @@ private final class RuleExecutionTimeoutScheduler: @unchecked Sendable {
     private enum Action {
         case idle
         case wait(DispatchTimeInterval)
-        case perform(DispatchWorkItem, overdueMs: UInt64, depth: Int)
+        case perform(DispatchWorkItem)
     }
 
     private let lock = NSLock()
@@ -385,27 +342,20 @@ private final class RuleExecutionTimeoutScheduler: @unchecked Sendable {
         thread.stackSize = 512 * 1_024
         thread.start()
         ready.wait()
-        RuleTimeoutTrace.log("scheduler ready")
     }
 
     func schedule(after timeout: TimeInterval, _ item: DispatchWorkItem) {
         let bounded = min(max(0, timeout), 3_600)
         let slack = UInt64(bounded * 1_000_000_000)
         let deadline = DispatchTime.now().uptimeNanoseconds &+ slack
-        let depth = lock.withLock { () -> Int in
+        lock.withLock {
             pending.append(PendingTimeout(deadline: deadline, item: item))
-            return pending.count
-        }
-        if bounded <= 5 {
-            RuleTimeoutTrace.log("schedule timeout=\(bounded)s pending=\(depth)")
         }
         wake.signal()
     }
 
     private func run() {
         ready.signal()
-        RuleTimeoutTrace.log("scheduler thread entered run()")
-        var lastPollLog: UInt64 = 0
         while true {
             let action: Action = lock.withLock {
                 pending.removeAll { $0.item.isCancelled }
@@ -423,26 +373,15 @@ private final class RuleExecutionTimeoutScheduler: @unchecked Sendable {
                     // deadline.
                     return .wait(.nanoseconds(Int(min(remaining, 5_000_000))))
                 }
-                let overdue = (now &- pending[next].deadline) / 1_000_000
-                let item = pending.remove(at: next).item
-                return .perform(item, overdueMs: overdue, depth: pending.count)
+                return .perform(pending.remove(at: next).item)
             }
             switch action {
             case .idle:
                 _ = wake.wait(timeout: .distantFuture)
             case .wait(let interval):
-                let now = DispatchTime.now().uptimeNanoseconds
-                if lastPollLog == 0 || now &- lastPollLog > 200_000_000 {
-                    lastPollLog = now
-                    RuleTimeoutTrace.log("scheduler polling interval=\(interval)")
-                }
                 _ = wake.wait(timeout: .now() + interval)
-            case .perform(let item, let overdueMs, let depth):
-                let started = DispatchTime.now().uptimeNanoseconds
-                RuleTimeoutTrace.log("scheduler performing overdue=\(overdueMs)ms depth=\(depth)")
+            case .perform(let item):
                 item.perform()
-                let cost = (DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000
-                RuleTimeoutTrace.log("scheduler performed in \(cost)ms")
             }
         }
     }
@@ -470,7 +409,6 @@ private final class RuleExecutionAttempt<Value: Sendable>: RuleExecutionRunnable
     private var phase = Phase.queued
     private var workerToken: UUID?
     private var terminal = false
-    let traceID = RuleTimeoutTrace.identifier
 
     init(
         operation: @escaping @Sendable () throws -> Value,
@@ -512,18 +450,15 @@ private final class RuleExecutionAttempt<Value: Sendable>: RuleExecutionRunnable
         }
         RuleExecutionTimeoutScheduler.shared.schedule(after: timeout, timeoutWorkItem)
         pool?.submit(self)
-        if timeout <= 5 { RuleTimeoutTrace.log("attempt \(traceID) submitted timeout=\(timeout)s") }
     }
 
     func begin(workerToken: UUID) -> Bool {
-        let accepted: Bool = lock.withLock {
+        lock.withLock {
             guard !terminal else { return false }
             phase = .running
             self.workerToken = workerToken
             return true
         }
-        RuleTimeoutTrace.log("attempt \(traceID) begin accepted=\(accepted) worker=\(workerToken.uuidString.prefix(6))")
-        return accepted
     }
 
     func execute() {
@@ -553,24 +488,11 @@ private final class RuleExecutionAttempt<Value: Sendable>: RuleExecutionRunnable
         guard let completion = pending.completion else { return }
         pending.workItem?.cancel()
         if let token = pending.cancellationToken { cancellation?.removeHandler(token) }
-        // Release the waiting caller before any lane bookkeeping. Retirement
-        // schedules worker startup off this thread so a burst of deadlines can
-        // unblock every caller without waiting for Thread.start().
-        RuleTimeoutTrace.log("attempt \(traceID) abandon worker=\(pending.workerToken != nil) error=\(error.localizedDescription)")
-        let resumeStarted = DispatchTime.now().uptimeNanoseconds
+        // Release the waiting caller before lane bookkeeping so a burst of
+        // deadlines does not queue behind cancellation or lane replacement.
         completion(.failure(error))
-        let resumeCost = (DispatchTime.now().uptimeNanoseconds &- resumeStarted) / 1_000_000
-        if resumeCost >= 2 { RuleTimeoutTrace.log("attempt \(traceID) resume took \(resumeCost)ms") }
-        let cancelStarted = DispatchTime.now().uptimeNanoseconds
         cancellation?.cancel()
-        let cancelCost = (DispatchTime.now().uptimeNanoseconds &- cancelStarted) / 1_000_000
-        if cancelCost >= 2 { RuleTimeoutTrace.log("attempt \(traceID) cancellation took \(cancelCost)ms") }
-        if let worker = pending.workerToken {
-            let started = DispatchTime.now().uptimeNanoseconds
-            pool?.retireWorker(worker)
-            let cost = (DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000
-            RuleTimeoutTrace.log("attempt \(traceID) retire took \(cost)ms")
-        }
+        if let worker = pending.workerToken { pool?.retireWorker(worker) }
     }
 
     private func finish(_ result: Result<Value, Error>) {
@@ -594,7 +516,6 @@ private final class RuleExecutionAttempt<Value: Sendable>: RuleExecutionRunnable
         guard let completion = pending.completion else { return }
         pending.workItem?.cancel()
         if let token = pending.cancellationToken { cancellation?.removeHandler(token) }
-        if case .success = result { RuleTimeoutTrace.log("attempt \(traceID) finished normally") }
         completion(result)
     }
 }
@@ -660,7 +581,6 @@ private final class RuleExecutionThreadPool: @unchecked Sendable {
     init(namePrefix: String, kind: String) {
         self.namePrefix = namePrefix
         self.kind = kind
-        RuleTimeoutTrace.log("pool \(namePrefix) init cores=\(ProcessInfo.processInfo.activeProcessorCount)")
         condition.lock()
         let count = min(max(ProcessInfo.processInfo.activeProcessorCount, 2), 8)
         var initial: [Thread] = []
@@ -687,10 +607,7 @@ private final class RuleExecutionThreadPool: @unchecked Sendable {
         }
         let replacement = makeWorkerLocked()
         condition.unlock()
-        let started = DispatchTime.now().uptimeNanoseconds
         replacement.start()
-        let cost = (DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000
-        if cost >= 5 { RuleTimeoutTrace.log("retireWorker Thread.start() took \(cost)ms") }
     }
 
     private func makeWorkerLocked() -> Thread {
@@ -716,7 +633,6 @@ private final class RuleExecutionThreadPool: @unchecked Sendable {
     }
 
     private func runWorker(token: UUID) {
-        RuleTimeoutTrace.log("worker \(token.uuidString.prefix(6)) thread started")
         while true {
             condition.lock()
             while jobs.isEmpty { condition.wait() }
@@ -727,10 +643,7 @@ private final class RuleExecutionThreadPool: @unchecked Sendable {
                 job.execute()
                 ThreadLocalDOMCache.releaseCurrent()
             }
-            if isRetired(token) {
-                RuleTimeoutTrace.log("worker \(token.uuidString.prefix(6)) retiring after late completion")
-                return
-            }
+            if isRetired(token) { return }
             condition.lock()
             let isIdle = jobs.isEmpty
             condition.unlock()

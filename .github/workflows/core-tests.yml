@@ -26,8 +26,6 @@ jobs:
           xcrun swift --version
       - name: Run swift test
         shell: bash
-        env:
-          LEGADO_RULE_TIMING_FILE: ${{ runner.temp }}/rule-timing.log
         run: |
           set -o pipefail
           swift test --disable-sandbox --no-parallel 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
@@ -36,8 +34,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: swift-test-log
-          path: |
-            ${{ runner.temp }}/swift-test.log
-            ${{ runner.temp }}/rule-timing.log
+          path: ${{ runner.temp }}/swift-test.log
           retention-days: 7
           if-no-files-found: ignore
