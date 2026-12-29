@@ -24,6 +24,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     public var rssReadRecords: [RssReadRecord] = []
     public var rssStars: [RssStar] = []
     public var txtRules: [TxtTocRule] = []
+    public var dictRules: [DictRule] = []
     public var tts: [HttpTTS] = []
     public var subscriptions: [RuleSub] = []
     public var keyboardAssists: [KeyboardAssist] = []
@@ -34,7 +35,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case books, sources, groups, bookmarks, records, searchKeywords, rssSources, rssReadRecords, rssStars
-        case txtRules, tts, subscriptions, keyboardAssists, replaceRules, chapters, preferences
+        case txtRules, dictRules, tts, subscriptions, keyboardAssists, replaceRules, chapters, preferences
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,6 +51,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         rssSources = try values.decode([RssSource].self, forKey: .rssSources)
         rssStars = try values.decode([RssStar].self, forKey: .rssStars)
         txtRules = try values.decode([TxtTocRule].self, forKey: .txtRules)
+        dictRules = try values.decodeIfPresent([DictRule].self, forKey: .dictRules) ?? []
         tts = try values.decode([HttpTTS].self, forKey: .tts)
         subscriptions = try values.decode([RuleSub].self, forKey: .subscriptions)
         keyboardAssists = try values.decode([KeyboardAssist].self, forKey: .keyboardAssists)
@@ -84,6 +86,10 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
         try unique(searchKeywords.map(\.id))
         try unique(rssReadRecords.map(\.id))
         try unique(txtRules.map(\.id))
+        try unique(dictRules.map(\.id))
+        do { _ = try DictRule.validated(dictRules) } catch {
+            throw LibraryBackupError.invalid(error.localizedDescription)
+        }
         try unique(tts.map(\.id))
         try unique(subscriptions.map(\.id))
         try unique(keyboardAssists.map(\.id))
@@ -225,6 +231,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
             return local
         }
         result.txtRules = unionKeepingLocal(txtRules, incoming.txtRules)
+        result.dictRules = unionKeepingLocal(dictRules, incoming.dictRules)
         result.tts = unionKeepingLocal(tts, incoming.tts)
         result.subscriptions = unionKeepingLocal(subscriptions, incoming.subscriptions)
         result.keyboardAssists = unionKeepingLocal(keyboardAssists, incoming.keyboardAssists)

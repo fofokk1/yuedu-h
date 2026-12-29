@@ -326,6 +326,8 @@ extension SearchBookRepository {
 
 public protocol ConfigurationRepository: Sendable {
     func loadTxtTocRules() async throws -> [TxtTocRule]
+    func loadDictRules() async throws -> [DictRule]
+    func saveDictRules(_ values: [DictRule]) async throws
     func saveTxtTocRules(_ values: [TxtTocRule]) async throws
     func loadHttpTTS() async throws -> [HttpTTS]
     func saveHttpTTS(_ values: [HttpTTS]) async throws
@@ -345,6 +347,8 @@ public actor SQLiteConfigurationRepository: ConfigurationRepository {
         try await database.loadTxtTocRules(initialDefaults: initialDefaults)
     }
     public func saveTxtTocRules(_ values: [TxtTocRule]) async throws { try await database.replaceTxtTocRules(values) }
+    public func loadDictRules() async throws -> [DictRule] { try await database.loadDictRules() }
+    public func saveDictRules(_ values: [DictRule]) async throws { try await database.replaceDictRules(values) }
     public func loadHttpTTS() async throws -> [HttpTTS] { try await database.loadHttpTTS() }
     public func saveHttpTTS(_ values: [HttpTTS]) async throws { try await database.replaceHttpTTS(values) }
     public func loadRuleSubs() async throws -> [RuleSub] { try await database.loadRuleSubs() }

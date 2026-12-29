@@ -22,6 +22,7 @@ struct RootTabView: View {
     @AppStorage("autoDetectImportShibboleth") private var autoDetectImportShibboleth = false
     @StateObject private var clipboard = ShibbolethClipboard()
     @StateObject private var tts = HttpTTSLibraryModel()
+    @StateObject private var dictRules = DictRuleManagementModel()
     @ObservedObject private var listeningManager = ListeningSessionManager.shared
     @State private var wasInBackground = false
 
@@ -166,7 +167,7 @@ struct RootTabView: View {
         ), presenting: clipboard.request) { request in
             Button(request.kind == .bookSource ? "下载并预览" : "确认导入") {
                 Task {
-                    await clipboard.confirm(request, bookSources: sourceLibrary, rss: rss, rules: replaceRules, tts: tts)
+                    await clipboard.confirm(request, bookSources: sourceLibrary, rss: rss, rules: replaceRules, tts: tts, dictRules: dictRules)
                 }
             }
             Button("取消", role: .cancel) {}
@@ -2086,8 +2087,11 @@ private struct SettingsView: View {
             settingLink("替换净化", icon: "text.badge.checkmark") { ReplaceRuleManagementView() }
             settingLink("AI 净化设置", icon: "sparkles") { AISettingsView() }
             settingLink("MCP 与局域网服务", icon: "antenna.radiowaves.left.and.right") { LocalServerView() }
-            settingLink("TXT 目录规则", icon: "list.bullet.rectangle", showsSeparator: false) {
+            settingLink("TXT 目录规则", icon: "list.bullet.rectangle") {
                 TxtTocRuleManagementView()
+            }
+            settingLink("词典规则", icon: "character.book.closed", showsSeparator: false) {
+                DictRuleManagementView()
             }
         }
     }

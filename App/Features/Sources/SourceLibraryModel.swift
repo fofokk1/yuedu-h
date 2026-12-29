@@ -1226,6 +1226,33 @@ enum IncomingURLHandler {
                     detail: error.localizedDescription
                 )
             }
+        case .dictRuleDeepLink:
+            await sourceLibrary.load()
+            do {
+                let input = try RuleImportInput.parse(url.absoluteString, kind: "dictRule")
+                let data = try await input.documentData()
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    try DictRuleImporter.decode(data)
+                }.value
+                let repository = SQLiteConfigurationRepository(database: try openDatabase())
+                var merged = try await repository.loadDictRules()
+                for value in decoded {
+                    if let index = merged.firstIndex(where: { $0.name == value.name }) { merged[index] = value }
+                    else { merged.append(value) }
+                }
+                try await repository.saveDictRules(try DictRule.validated(merged))
+                sourceLibrary.notice = .init(
+                    kind: .success,
+                    title: "词典规则导入完成",
+                    detail: "已导入 \(decoded.count) 条词典规则。"
+                )
+            } catch {
+                sourceLibrary.notice = .init(
+                    kind: .error,
+                    title: "词典规则导入失败",
+                    detail: error.localizedDescription
+                )
+            }
         case .bookSource:
             await sourceLibrary.load()
             await sourceLibrary.handleDeepLink(url)

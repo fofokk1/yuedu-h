@@ -45,7 +45,7 @@ let package = Package(
                 "Activity/CacheManagementView.swift", "Activity/FileManagementView.swift", "Activity/ReadingCopySheet.swift", "Activity/ReadingHistoryView.swift", "Activity/ReadingStatisticsView.swift",
                 "RSS/RSSAddBookView.swift", "RSS/RSSSourceDebugView.swift", "RSS/RSSSourceEditorView.swift", "RSS/RSSViews.swift", "RSS/RSSWebReaderView.swift",
                 "Sources/SourceManagementView.swift", "Sources/SourceDebugView.swift", "Sources/SourceLoginView.swift", "Sources/SourceEditorView.swift",
-                "Rules/ReplaceRuleManagementView.swift", "Rules/ReplaceRuleEditorView.swift", "Rules/RuleSubscriptionView.swift", "Rules/ShibbolethViews.swift", "Rules/TxtTocRuleManagementView.swift", "Rules/Editor",
+                "Rules/ReplaceRuleManagementView.swift", "Rules/ReplaceRuleEditorView.swift", "Rules/RuleSubscriptionView.swift", "Rules/ShibbolethViews.swift", "Rules/TxtTocRuleManagementView.swift", "Rules/DictRuleManagementView.swift", "Rules/Editor",
                 "Books/BookDetailView.swift", "Books/BookIntroView.swift", "Books/LocalBookDetailView.swift", "Books/SourceSwitchView.swift", "Books/BookCoverPicker.swift",
                 "Reader/OnDeviceSpeaker.swift", "Reader/ReaderCast.swift", "Reader/ReaderCastSettings.swift", "Reader/ReaderSpeechRecovery.swift",
                 "Reader/ReaderAppearance.swift", "Reader/ReaderSpeechController.swift", "Reader/OfflineSpeechSynthesizer.swift", "Reader/EdgeSpeechSynthesizer.swift", "Reader/ReaderSupport.swift",

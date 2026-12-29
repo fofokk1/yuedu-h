@@ -92,6 +92,7 @@ public enum IncomingURLRoute: Sendable, Equatable {
     case rssSourceDeepLink
     case httpTTSDeepLink
     case txtTocRuleDeepLink
+    case dictRuleDeepLink
 
     private static let sniffPrefixBytes = 64 * 1_024
 
@@ -119,6 +120,9 @@ public enum IncomingURLRoute: Sendable, Equatable {
         }
         if RuleImportInput.isDeepLink(url, for: "textTocRule") {
             return .txtTocRuleDeepLink
+        }
+        if RuleImportInput.isDeepLink(url, for: "dictRule") {
+            return .dictRuleDeepLink
         }
         return .bookSource
     }

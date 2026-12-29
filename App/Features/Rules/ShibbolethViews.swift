@@ -33,7 +33,7 @@ final class ShibbolethClipboard: ObservableObject {
         do {
             let decoded = try LegadoShibboleth.validated(text)
             let kind = decoded.typeCode.isEmpty ? (target ?? .bookSource) : decoded.kind
-            guard let kind, kind != .dictRule, kind != .textTocRule else {
+            guard let kind, kind != .textTocRule else {
                 if !automatically {
                     message = decoded.kind == .textTocRule ? "请在 TXT 目录规则中粘贴此口令。" : "暂不支持导入此类型的阅读口令。"
                 }
@@ -52,7 +52,8 @@ final class ShibbolethClipboard: ObservableObject {
     }
 
     func confirm(_ item: Request, bookSources: SourceLibraryModel, rss: RSSLibraryModel,
-                 rules: ReplaceRuleLibraryModel, tts: HttpTTSLibraryModel) async {
+                 rules: ReplaceRuleLibraryModel, tts: HttpTTSLibraryModel,
+                 dictRules: DictRuleManagementModel) async {
         guard !importing else { return }
         importing = true
         defer { importing = false }
@@ -68,7 +69,9 @@ final class ShibbolethClipboard: ObservableObject {
             message = await rules.importText(token, report: false).detail
         case .httpTTS:
             message = await tts.importText(token) ?? "朗读引擎已导入。"
-        case .dictRule, .textTocRule:
+        case .dictRule:
+            message = await dictRules.importText(token) ?? "词典规则已导入。"
+        case .textTocRule:
             break
         }
     }

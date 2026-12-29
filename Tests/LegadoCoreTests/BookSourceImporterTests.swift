@@ -255,6 +255,7 @@ struct BookSourceImporterTests {
         #expect(IncomingURLRoute.classify(try #require(URL(string: "legado://import/rssSource?src=https%3A%2F%2Fa.test"))) == .rssSourceDeepLink)
         #expect(IncomingURLRoute.classify(try #require(URL(string: "legado://import/httpTTS?src=https%3A%2F%2Fa.test"))) == .httpTTSDeepLink)
         #expect(IncomingURLRoute.classify(try #require(URL(string: "legado://import/textTocRule?src=https%3A%2F%2Fa.test"))) == .txtTocRuleDeepLink)
+        #expect(IncomingURLRoute.classify(try #require(URL(string: "legado://import/dictRule?src=https%3A%2F%2Fa.test"))) == .dictRuleDeepLink)
         #expect(IncomingURLRoute.classify(try #require(URL(string: "legado://import/bookSource?src=https%3A%2F%2Fa.test"))) == .bookSource)
     }
 

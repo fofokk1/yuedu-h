@@ -631,6 +631,116 @@ struct ReaderDictionaryView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIReferenceLibraryViewController, context: Context) {}
 }
 
+/// Looks the selected term up through the user's enabled dictionary rules and
+/// keeps the system dictionary one tap away as a fallback.
+struct ReaderRuleDictionaryView: View {
+    @Environment(\.dismiss) private var dismiss
+    let term: String
+    @State private var state: LookupState = .loading
+    @State private var showsSystemDictionary = false
+    @State private var attempt = 0
+
+    private enum LookupState {
+        case loading
+        case result(DictionaryLookupResult)
+        case failure(String)
+        case noRules
+    }
+
+    var body: some View {
+        ReadingNavigationStack {
+            Group {
+                if showsSystemDictionary {
+                    ReaderDictionaryView(term: term)
+                        .ignoresSafeArea(edges: .bottom)
+                } else {
+                    content
+                }
+            }
+            .navigationTitle(term)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                if !showsSystemDictionary {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("系统词典") { showsSystemDictionary = true }
+                    }
+                }
+            }
+        }
+        .task(id: attempt) { await lookup() }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch state {
+        case .loading:
+            ProgressView("正在查询“\(term)”…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .result(let result):
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("词典规则：\(result.ruleName)", systemImage: "character.book.closed")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(displayText(result.content))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let url = result.sourceURL {
+                        Link("查看来源网页", destination: url).font(.footnote)
+                    }
+                }
+                .padding()
+            }
+        case .failure(let message):
+            messageView(message: message)
+        case .noRules:
+            messageView(message: "还没有启用的词典规则。可前往“我的 → 书源与规则 → 词典规则”导入或启用规则。")
+        }
+    }
+
+    private func messageView(message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "character.book.closed").font(.largeTitle).foregroundStyle(.secondary)
+            Text(message)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            if !showsSystemDictionary {
+                Button("使用系统词典查询") { showsSystemDictionary = true }
+            }
+            if case .failure = state {
+                Button("重试") { attempt += 1 }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func displayText(_ content: String) -> String {
+        let cleaned = MetadataTextSanitizer().clean(content)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return cleaned.isEmpty ? content : cleaned
+    }
+
+    private func lookup() async {
+        state = .loading
+        do {
+            let database = try LegadoDatabase.shared()
+            let rules = try await database.loadDictRules()
+            let enabled = rules.filter(\.enabled)
+            guard !enabled.isEmpty else {
+                state = .noRules
+                return
+            }
+            let result = try await DictionaryRuleService().lookup(word: term, in: enabled)
+            state = .result(result)
+        } catch is CancellationError {
+        } catch {
+            state = .failure(error.localizedDescription)
+        }
+    }
+}
+
 struct ReaderQuoteCardSheet: View {
     @Environment(\.dismiss) private var dismiss
     let selection: ReaderTextSelection

@@ -1483,11 +1483,7 @@ struct ReaderView: View {
         case .quote: selectionSheet = .init(id: .quote, selection: selection)
         case .search: selectionSheet = .init(id: .search, selection: selection)
         case .dictionary:
-            if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: selection.text) {
-                selectionSheet = .init(id: .dictionary, selection: selection)
-            } else {
-                selectionNotice = "系统词典里暂时没有这个词条"
-            }
+            selectionSheet = .init(id: .dictionary, selection: selection)
         case .speak:
             stopSpeechForContentChange()
             let position = selection.range.location
@@ -1542,7 +1538,7 @@ struct ReaderView: View {
             let chapter = model.visibleScrollChapters.first { $0.id == selection.chapterIndex }
             ReaderQuoteCardSheet(selection: selection, book: book, chapterName: chapter?.title ?? model.title)
         case .dictionary:
-            ReaderDictionaryView(term: selection.text)
+            ReaderRuleDictionaryView(term: selection.text)
         case .search:
             ReadingNavigationStack {
                 bookSearch(query: selection.text)

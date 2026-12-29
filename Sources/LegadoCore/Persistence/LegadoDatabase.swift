@@ -92,6 +92,7 @@ public actor LegadoDatabase {
             value.rssStars = try loadRssStars()
             value.rssReadRecords = try loadRssReadRecords()
             value.txtRules = try loadTxtTocRules()
+            value.dictRules = try loadDictRules()
             value.tts = try loadHttpTTS()
             value.subscriptions = try loadRuleSubs()
             value.keyboardAssists = try loadKeyboardAssists()
@@ -128,6 +129,7 @@ public actor LegadoDatabase {
                 try appendRssReadRecords(value.rssReadRecords)
             }
             if value.txtRules != expected.txtRules { try replaceTxtTocRules(value.txtRules) }
+            if value.dictRules != expected.dictRules { try replaceDictRules(value.dictRules) }
             if value.tts != expected.tts { try replaceHttpTTS(value.tts) }
             if value.subscriptions != expected.subscriptions { try replaceRuleSubs(value.subscriptions) }
             if value.keyboardAssists != expected.keyboardAssists { try replaceKeyboardAssists(value.keyboardAssists) }
@@ -673,6 +675,27 @@ public actor LegadoDatabase {
             // The existing one-time-import registry also tracks default seeding.
             // A deliberate empty rule list must survive the next application load.
             try Self.execute(handle, "INSERT OR IGNORE INTO legacy_imports(key) VALUES('txtTocRules.defaults')")
+        }
+    }
+
+    public func loadDictRules() throws -> [DictRule] {
+        try load("SELECT payload FROM dictRules ORDER BY sort_number, name", as: DictRule.self)
+    }
+
+    public func replaceDictRules(_ values: [DictRule]) throws {
+        try transaction {
+            try Self.execute(handle, "DELETE FROM dictRules")
+            let statement = try prepare("INSERT INTO dictRules(name, sort_number, enabled, payload) VALUES(?, ?, ?, ?)")
+            defer { sqlite3_finalize(statement) }
+            for value in values {
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+                try bind(value.name, to: statement, at: 1)
+                sqlite3_bind_int64(statement, 2, Int64(value.sortNumber))
+                sqlite3_bind_int(statement, 3, value.enabled ? 1 : 0)
+                try bind(try encoder.encode(value), to: statement, at: 4)
+                try stepDone(statement)
+            }
         }
     }
 
@@ -1255,7 +1278,6 @@ public actor LegadoDatabase {
                         enabled INTEGER NOT NULL DEFAULT 1,
                         payload BLOB NOT NULL
                     );
-                    -- Retain the historical v5 schema for existing databases; no dictionary APIs remain.
                     CREATE TABLE dictRules(
                         name TEXT PRIMARY KEY NOT NULL,
                         sort_number INTEGER NOT NULL DEFAULT 0,
@@ -1449,7 +1471,7 @@ public actor LegadoDatabase {
         let allowed = [
             "book_sources", "books", "chapters", "book_groups", "bookmarks", "read_records",
             "search_keywords", "caches", "cookies", "searchBooks"
-            , "txtTocRules", "httpTTS", "ruleSubs", "keyboardAssists", "servers",
+            , "txtTocRules", "dictRules", "httpTTS", "ruleSubs", "keyboardAssists", "servers",
             "rssSources", "rssArticles", "rssReadRecords", "rssStars"
         ]
         guard allowed.contains(table) else { throw LegadoDatabaseError.execute("非法表名") }
