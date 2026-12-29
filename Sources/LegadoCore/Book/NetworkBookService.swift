@@ -664,7 +664,12 @@ public struct NetworkBookService: Sendable {
         if chapter.isVolume, chapter.url.hasPrefix(chapter.title) {
             return .init(content: chapter.tag ?? "")
         }
-        let isAudio = book.isAudio
+        // Older records and some callers leave `Book.type` at its default
+        // while the bound source declares audio/video (or the reverse), so
+        // either side naming a media kind wins.
+        let isAudio = book.isAudio || source.bookSourceType == 1
+        let isVideo = book.isVideo || source.bookSourceType == 4
+        let isText = !isAudio && !isVideo && book.isOnLineTxt && source.bookSourceType == 0
         guard let rules = source.ruleContent,
               let contentRule = nonempty(rules.content) else {
             if isAudio {
@@ -737,7 +742,7 @@ public struct NetworkBookService: Sendable {
                 var pageContent = content.strings.filter { !$0.isEmpty }.joined(separator: "\n")
                 // Android skips HTML formatting for audio and video books:
                 // their content rule returns resource URLs, not prose.
-                if !book.isAudio && !book.isVideo {
+                if !isAudio && !isVideo {
                     pageContent = ChapterImageParser().normalize(pageContent, baseURL: snapshot.finalURL,
                         allowBareURLs: book.isImage || rules.imageStyle?.uppercased() == "FULL")
                     pageContent = ChapterHTMLFormatter().format(pageContent, baseURL: snapshot.finalURL)
@@ -772,26 +777,26 @@ public struct NetworkBookService: Sendable {
             diagnostics += value.diagnostics
             execution.variables = value.variables
             supplemental = nonempty(value.strings.filter { !$0.isEmpty }.joined(separator: "\n"))
-            if book.isOnLineTxt, let supplemental {
+            if isText, let supplemental {
                 // Text subContent is part of the chapter, including for whole
                 // chapter replacement, reading, caching, TTS and TXT export.
                 contents.append(supplemental)
             }
         }
         // Keep this field for media metadata, not a second copy of text.
-        if book.isOnLineTxt { supplemental = nil }
+        if isText { supplemental = nil }
         // Legado `BookContent.getContent` 副文: non-text subContent belongs to
         // the media pipeline. A value starting with `http` names the lyric or
         // danmaku resource and is fetched first; a failed fetch is logged and
         // keeps whatever lyric the chapter already had.
         var lyric: String?
         var danmaku: String?
-        if book.isAudio || book.isVideo, let rawSubContent = supplemental {
+        if isAudio || isVideo, let rawSubContent = supplemental {
             let resolved = await resolveMediaSubContent(
                 rawSubContent, source: source, book: book, chapter: chapter,
                 variables: execution.variables, diagnostics: &diagnostics
             )
-            if book.isAudio { lyric = resolved } else { danmaku = resolved }
+            if isAudio { lyric = resolved } else { danmaku = resolved }
             supplemental = nil
         }
         var content = contents.joined(separator: "\n")

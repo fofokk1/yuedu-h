@@ -619,6 +619,8 @@ struct LegadoDatabaseTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = try LegadoDatabase(url: directory.appendingPathComponent("legado.sqlite3"))
         let chapters = (0..<3).map { BookChapter(url: "u\($0)", title: "原\($0)", bookUrl: "book", index: $0) }
+        // Chapters carry a foreign key to the shelf row.
+        try await database.replaceBooks([Book(bookUrl: "book", name: "书")])
         try await database.replaceChapters(chapters, bookURL: "book")
         // Prime the in-memory directory cache: an in-place update must invalidate it.
         #expect(try await database.loadChapters(bookURL: "book").map(\.title) == ["原0", "原1", "原2"])

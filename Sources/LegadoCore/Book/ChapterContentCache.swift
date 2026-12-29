@@ -650,12 +650,15 @@ public actor ChapterContentCoordinator {
         guard let (cached, stamp) = try? await cache.stampedContent(bookURL: book.bookUrl, chapterURL: chapter.url,
                                                                  sourceID: source.id, configuration: source.chapterConfiguration) else { return nil }
         // Older releases stored text subContent separately. Keep those downloads readable offline.
-        let textSupplement = book.isOnLineTxt ? cached.supplementalContent : nil
+        // Only text sources fold the supplement into the body; audio, video and
+        // image sources keep it as media metadata even if `Book.type` is stale.
+        let isTextSource = book.isOnLineTxt && source.bookSourceType == 0
+        let textSupplement = isTextSource ? cached.supplementalContent : nil
         let content = [cached.content, textSupplement].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         var result = CoordinatedChapterContent(report: .init(
             title: cached.title,
             content: content,
-            supplementalContent: book.isOnLineTxt ? nil : cached.supplementalContent,
+            supplementalContent: isTextSource ? nil : cached.supplementalContent,
             lyric: cached.lyric,
             danmaku: cached.danmaku,
             titleImageURL: cached.titleImageURL
