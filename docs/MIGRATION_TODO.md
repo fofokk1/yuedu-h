@@ -10,6 +10,13 @@ Android 路径以固定提交 `8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c` 下 `ap
 
 基于提交 `fc90a17` 的 Core tests run `52470861799`（`999 tests passed`，7 项按设计跳过）与 unsigned IPA build run `52470892275`（success），将原先 8 个“已修改/待验证”条目按 CI 范围更新为“已验证”：7 个 P1 项及 P2 的 `NET-012`。总表 56 个功能项统计为：**52 已验证（仅 CI 编译/测试与 IPA 构建范围）、0 已修改/待验证、4 未完成（`NET-010`、`SHELF-009`、`SEARCH-007`、`RULE-001`）**；P1 共 44 项，当前 **44/44 在 CI 范围已验证**。`AUDIT-REMAINING` 不属于这 56 项，继续保留，仍需真机/模拟器交互、第三方真实书源及系统边界审计；CI 结果不代表已签名、已安装或第三方书源实测通过。
 
+## 2026-12-29 P2 首批范围说明
+
+- 已实现（CI 验证范围）：词典规则（`DictRule`/`DictRuleImporter`/`DictionaryRuleService`，`DictRuleManagementView`，阅读页选词查词与系统词典回退）、远程 WebDAV 书库（`WebDAVLibraryClient`，`WebDAVLibraryModel`/`WebDAVLibraryView`）、阅读目标与排行（`ReadingGoal`/`ReadingGoalStore`、`ReadingActivityService` 排行、`ReadingStatisticsView`）与桌面小组件（`Widget/`、`ReadingWidgetSnapshot`、App Group `group.com.yueduh.reader`）。
+- 未实现（按用户 2026-12-29 口径“这两个不用了”）：主题包、漫画高级设置；不纳入本轮交付，也未做任何构建或运行验证。
+- 验证证据：Core tests run `52506840735`（`b69cb21`，1044 tests passed，7 项按设计跳过）与 unsigned IPA run `52505941736`（`521c117`）成功，详见 MIGRATION_PROGRESS.md 顶部 P2 记录。
+- 验证边界：仅 GitHub Actions macOS Core 测试/编译与 unsigned IPA 打包；未做真机/模拟器交互、真实第三方 WebDAV 服务、真实词典规则网页查询、小组件真机添加刷新与 App Group 共享、签名安装验证。`AUDIT-REMAINING` 仍保留。总表 56 项统计不因这批新增功能变化。
+
 ## 追加：搜索、阅读、书源具体 Bug（2026-11-07）
 
 | ID | 优先级 | 线索 / Android 源码 | Swift 源码 | 问题与修复方案 | 状态 / 验证 |

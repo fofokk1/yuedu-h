@@ -11,6 +11,12 @@
 - 未找到适用于当前 iOS/Android 目录的 AGENTS.md。Android 原始源码不得修改。
 - 恢复时先读本文件、MIGRATION_TODO.md、MIGRATION_PROGRESS.md，再检查当前 diff 和关键测试；禁止把“文件存在”“模型字段存在”“编译成功”当成完整迁移。
 
+## 2026-12-29 追加：P2 首批（词典规则、WebDAV 书库、阅读目标/排行/小组件）验证
+
+- 验证提交：Core tests 为 `b69cb2111a15b58d9e90e90f147343d8cbb2e6bd`（run [52506840735](https://github.com/fofokk1/yuedu-h/actions/runs/52506840735) 第 2 次尝试成功，`Test run with 1044 tests passed after 52.361 seconds`，7 项按设计跳过）；unsigned IPA 为 `521c1177da2b38b08e0059749f7ea3443edb3c77`（run [52505941736](https://github.com/fofokk1/yuedu-h/actions/runs/52505941736) 成功，构建 job 18:58:32–19:12:19 Asia/Shanghai，`xcode-27` runner）。
+- 产物核验：`yuedu-h-v0.1.0-build1-unsigned.ipa` 为 30,946,721 字节，SHA-256 `e27b6abe0efc5eee6fb97509588b0254976afcc9ec44e5b43da0c45c7a252afc` 与 `SHA256SUMS` 一致；ZIP CRC 全量通过（93 个条目）；主应用与 `PlugIns/LegadoWidget.appex`（`com.yueduh.reader.widget`、`com.apple.widgetkit-extension`、版本 0.1.0/1、arm64、未签名）均在包内；无签名与描述文件。
+- 范围与边界：词典规则、远程 WebDAV 书库、阅读目标/排行/小组件源码与 CI 已验证；主题包、漫画高级设置按用户口径未实现。仍不代表真机/模拟器交互、真实第三方 WebDAV、小组件真机刷新/App Group 共享或签名安装已通过，`AUDIT-REMAINING` 仍保留。
+
 ## 2026-12-29 追加：P1 CI 与 unsigned IPA 验证
 
 - 验证提交：`fc90a17a4bbafdfab58a05fa3a726aadddd60b0b`。GitHub Actions Core tests run [52470861799](https://github.com/fofokk1/yuedu-h/actions/runs/52470861799) 第 2 次尝试成功，`Test run with 999 tests passed after 52.204 seconds`，其中 7 项依赖真实书源/样本环境的测试按设计跳过。Build unsigned IPA run [52470892275](https://github.com/fofokk1/yuedu-h/actions/runs/52470892275) 第 2 次尝试成功，构建 job 于 15:39:16–15:51:11（Asia/Shanghai）在 `xcode-27` runner 完成。

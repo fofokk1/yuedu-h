@@ -2,6 +2,17 @@
 
 > 提交前清理（2026-11-07）：按用户要求删除本次临时日志、xcresult、截图/附件、PR元数据快照、Kotlin对照执行临时目录及可再生编译产物/Python缓存，释放约2.14 GiB。下文原始日志路径为历史验证记录，现已清理；测试结论、失败经过及可重跑的测试/fixture仍保留。清理前后对267个已有及待提交项目文件做SHA-256核对，内容一致；随后仅补充本清理说明。Android只读副本、依赖源码缓存和此前的发布/设计/补丁资料保留。此次仅清理文件，未重新运行测试。
 
+## 2026-12-29 追加：P2 首批（词典规则、WebDAV 书库、阅读目标/排行/小组件）
+
+按用户口径完成 P2 中的词典规则、远程 WebDAV 书库与阅读目标/排行/小组件；主题包、漫画高级设置按用户 2026-12-29“这两个不用了”的要求不实现。实现提交：`fb06e59`（词典规则管理与阅读页选词查词）、`00d9855`（远程 WebDAV 书库）、`dd381ef`（阅读目标/进度/排行核心）、`e802d4c`（阅读目标、排行、桌面小组件，App Group entitlements，Widget 构建校验与 AltStore 脚本调整）、`521c117`（修复查词页工具栏在 iOS 15 的编译错误）、`b69cb21`（修正词典规则备份回退测试的旧版快照构造）。
+
+- Core tests：run [52506840735](https://github.com/fofokk1/yuedu-h/actions/runs/52506840735) 第 2 次尝试成功，验证提交 `b69cb2111a15b58d9e90e90f147343d8cbb2e6bd`；`swift test --disable-sandbox --no-parallel` 输出 `Test run with 1044 tests passed after 52.361 seconds`，其中 7 项依赖真实书源/样本环境的测试按设计跳过，未计为通过。本轮新增回归套件：`DictionaryRuleTests`、`WebDAVLibraryTests`、`ReadingGoalTests`、`ReadingActivityRegressionTests`。
+- unsigned IPA：run [52505941736](https://github.com/fofokk1/yuedu-h/actions/runs/52505941736) 成功，验证提交 `521c1177da2b38b08e0059749f7ea3443edb3c77`（与 `b69cb21` 仅差测试文件与本轮文档）；构建 job 于 2026-12-29 18:58:32–19:12:19（Asia/Shanghai）在 `xcode-27` runner 完成，产物 `yuedu-h-v0.1.0-build1-unsigned.ipa`（30,946,721 字节）与 `SHA256SUMS`。
+- 本地独立校验：IPA 非零；`SHA256SUMS` 与实测一致，SHA-256 为 `e27b6abe0efc5eee6fb97509588b0254976afcc9ec44e5b43da0c45c7a252afc`；ZIP 全量 CRC 测试通过（93 个条目）；包含 `Payload/Legado.app/Info.plist`、`Payload/Legado.app/Legado`、`Payload/Legado.app/PlugIns/LegadoWidget.appex/Info.plist` 与 Widget 可执行文件 `LegadoWidget`；主应用 `CFBundleIdentifier=com.yueduh.reader`、`CFBundleShortVersionString=0.1.0`、`CFBundleVersion=1`、`MinimumOSVersion=15.0`、`DTSDKName=iphoneos27.1`；Widget `CFBundleIdentifier=com.yueduh.reader.widget`、版本 0.1.0（1）、`MinimumOSVersion=15.0`、`NSExtensionPointIdentifier=com.apple.widgetkit-extension`；不含 `_CodeSignature`、`.mobileprovision` 或 `embedded.provisionprofile`；工作流内 `codesign -dv` 已确认主应用与 Widget 均为未签名。
+- 失败与修复经过：run 52504105289（`e802d4c`）在 Build 步骤失败，原因是 `ReaderRuleDictionaryView` 在 `.toolbar` 内直接条件包裹 `ToolbarItem`，iOS 15 部署目标报 `conformance of 'Optional<Wrapped>' to 'ToolbarContent' is only available in iOS 16.0 or newer`（`ReaderSelectionUI.swift:662`），`521c117` 将条件移入 `ToolbarItem` 内容后编译通过；run 52505935435（`521c117`）Core tests 在 1044 项中 1 项失败（`librarySnapshotCarriesDictionaryRulesAndMergesByName` 以空 JSON `{}` 解码 `LibrarySnapshot`，而 `books` 等字段为必填），`b69cb21` 改为从编码后的旧版快照移除 `dictRules` 键再解码，保留“旧备份无该键时回退为空数组”的原意；run 52506840735 第 1 次尝试与 P1 相同，因约 15 分钟未分配到 macOS runner 被取消（无步骤执行），第 2 次尝试通过。更早的中间提交运行（`00d9855`、`dd381ef`）因测试缺 `await`、`Int`/`Int64` 不匹配等编译错误失败，均由后续提交修正，不计为验证证据。
+- 验证边界：仅证明 GitHub Actions 的 macOS Core 测试/编译与 unsigned IPA 打包通过；未做 iOS 真机或模拟器交互、真实第三方 WebDAV 服务、真实网页词典查询、小组件真机添加/刷新、App Group 真机共享与签名安装实测。小组件依赖 App Group 快照，签名描述文件无 App Groups 能力时只显示空状态。`AUDIT-REMAINING` 仍保留。
+- 交付文件已复制到 [outputs 目录下的 unsigned IPA](../../../outputs/yuedu-h-v0.1.0-build1-unsigned.ipa)，同目录 `SHA256SUMS` 已同步更新。
+
 ## 2026-12-29 追加：P1 收尾的 GitHub Actions 与 unsigned IPA 验证
 
 按用户要求完成 P1 收尾，验证基于提交 `fc90a17a4bbafdfab58a05fa3a726aadddd60b0b`：

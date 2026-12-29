@@ -13,13 +13,25 @@
 
 `.github/workflows/build-ipa.yml` 提供无需 Mac 的构建流程，可在 Actions 页面手动运行，也可推送与工程 `MARKETING_VERSION` 一致的 `v*` 标签。工作流从 `project.pbxproj` 读取版本和构建号，在 GitHub 托管的 `xcode-27` runner 上解析锁定的 Swift Package 依赖并编译 Release arm64 产物。
 
-打包前会检查应用名「阅读H」、包标识 `com.yueduh.reader`、版本号、最低 iOS 15.0、`iphoneos` 平台、arm64 架构、许可证资源、未签名状态、禁止混入的描述文件/签名目录与构建机绝对路径。手动运行只上传 Artifact；标签运行还会发布附带 `SHA256SUMS` 的 GitHub Release，并在之后触发 `Update AltStore Source`。工作流不保存任何证书，也不会生成已签名 IPA。
+打包前会检查应用名「阅读H」、包标识 `com.yueduh.reader`、版本号、最低 iOS 15.0、`iphoneos` 平台、arm64 架构、许可证资源、未签名状态、禁止混入的描述文件/签名目录与构建机绝对路径，并检查内置小组件扩展 `PlugIns/LegadoWidget.appex`（`com.yueduh.reader.widget`、WidgetKit 扩展点、版本号与主应用一致、arm64 且未签名）。手动运行只上传 Artifact；标签运行还会发布附带 `SHA256SUMS` 的 GitHub Release，并在之后触发 `Update AltStore Source`。工作流不保存任何证书，也不会生成已签名 IPA。
 
-## iCloud Drive 自动目录
+## 签名权限、iCloud Drive 与 App Group
 
-默认构建兼容无 iCloud 权限的签名，用户可通过系统目录选择器授权。需要让签名后的设备直接使用「iCloud Drive / 阅读H」时，发布者应为 App ID 启用 iCloud Documents，在开发者账户关联容器 `iCloud.com.yueduh.reader`，并为归档构建设置 `LEGADO_CLOUD_ENTITLEMENTS=App/LegadoCloud.entitlements`。确认签名描述文件包含对应权限。若使用其他容器，请同步调整 entitlements、Info.plist 中的 NSUbiquitousContainers 和 DriveFolder.containerID。
+主应用的 `CODE_SIGN_ENTITLEMENTS` 取构建设置 `LEGADO_CLOUD_ENTITLEMENTS`，工程默认指向 `App/Legado.entitlements`，其中只声明 App Group `group.com.yueduh.reader`，供主应用与阅读小组件共享快照；小组件扩展使用 `Widget/LegadoWidget.entitlements`，同样只声明该 App Group。
+
+需要在签名后的设备上直接使用「iCloud Drive / 阅读H」时，为归档构建覆盖 `LEGADO_CLOUD_ENTITLEMENTS=App/LegadoCloud.entitlements`（App Group 与 iCloud 同时生效）：发布者应为 App ID 启用 iCloud Documents，在开发者账户关联容器 `iCloud.com.yueduh.reader`，并确认签名描述文件包含对应权限。若使用其他容器，请同步调整 entitlements、Info.plist 中的 NSUbiquitousContainers 和 DriveFolder.containerID。没有 iCloud 权限的签名仍可通过系统目录选择器授权本地文件夹。
+
+App Group 需要签名描述文件包含 `com.apple.security.application-groups`。免费个人团队的描述文件不支持该能力，此时可设置 `LEGADO_CLOUD_ENTITLEMENTS=`（空值）在没有 App Group 的情况下构建，iCloud 同样不可用。云端工作流产出的未签名 IPA 不携带任何 entitlement，重新签名时由自签工具与描述文件决定；描述文件不含 App Group 时，小组件可以添加，但读不到主应用快照，只显示空状态。
 
 首次选择 iCloud Drive 时，应用检查容器是否可用。系统将容器内的 `Documents` 显示为 阅读H，备份和进度分别位于其下的 `LegadoBackups` 和 `bookProgress`。首次写入后在「文件」中确认。已授权的自选目录继续使用，原文件不会自动迁移。自动目录暂时不可用时会报告错误，避免静默写到其他位置。
+
+## 阅读目标、排行与桌面小组件
+
+「阅读统计」新增每日阅读目标卡片（用户名、头像 URL、1–1440 分钟）和按书名聚合累计阅读时长的排行；目标由 `ReadingGoalStore` 保存在 `UserDefaults` 键 `readGoalConfigV1`，排行由 `ReadingActivityService.rankItems` 计算。主应用加载、保存目标或保存阅读记录后，会把精简快照写入 App Group `group.com.yueduh.reader` 的 `UserDefaults` 键 `readingWidgetSnapshotV1`（`ReadingWidgetSnapshot`：时长非负、Top 5），并调用 `WidgetCenter.reloadAllTimelines()`。
+
+`Widget/` 目录提供 WidgetKit 扩展 `LegadoWidget.appex`（包标识 `com.yueduh.reader.widget`），含两个小组件：`com.yueduh.reader.widget.goal`（阅读目标）与 `com.yueduh.reader.widget.rank`（阅读排行），支持小号与中号尺寸。快照携带写入日期，跨过本地午夜后「今日已读」按 0 显示，时间线也会在次日零点后刷新。快照类型只依赖 Foundation，同时编入主应用（`App/Features/Activity/ReadingWidgetSnapshot.swift`）与扩展。
+
+边界：小组件依赖 App Group 读取快照；若签名描述文件没有 App Groups 能力，小组件只显示空状态。小组件的真机添加、刷新频率与交互需在设备上验证。
 
 ## 阅读外观备份
 
@@ -169,7 +181,7 @@ git diff -- docs/altstore.json
 gh release upload "$source_release_tag" "$source_update_dir/source.json" --repo "$repo"
 ```
 
-脚本会核对包标识、Release 标签与 IPA 版本、文件大小，以及 Release 提供的 SHA-256（如有），避免源指向与本地检查不一致的包。当前生成器针对本项目无扩展、无额外 entitlement 的未签名 IPA；改用签名包、增加扩展或 entitlement 时，需要同步完善权限提取，生成器会拒绝带签名资源、描述文件或扩展的 IPA。
+脚本会核对包标识、Release 标签与 IPA 版本、文件大小，以及 Release 提供的 SHA-256（如有），避免源指向与本地检查不一致的包。当前生成器校验本项目的未签名 IPA，允许 `PlugIns/*.appex` 等未签名扩展目录（IPA 现内置 `LegadoWidget.appex`），但仍会拒绝 `_CodeSignature/`、`embedded.mobileprovision`、`embedded.provisionprofile` 等签名资源；改用签名包前需要同步完善权限提取。
 
 发布后检查固定地址可匿名访问、图标和截图能正常加载，并下载源中 IPA 再核对大小、摘要和版本。客户端的添加源、安装、更新与签名流程需分别实测；源文件校验通过不代表已完成真机安装验证。
 
