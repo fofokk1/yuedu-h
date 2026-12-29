@@ -330,16 +330,22 @@ enum RuleTimeoutTrace {
         handle.seekToEndOfFile()
         return handle
     }()
-    private static let origin = DispatchTime.now().uptimeNanoseconds
-    private static let lock = NSLock()
-    private static var nextIdentifier = 0
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
 
-    static var identifier: Int {
-        lock.withLock {
-            nextIdentifier += 1
-            return nextIdentifier
+        func next() -> Int {
+            lock.withLock {
+                value += 1
+                return value
+            }
         }
     }
+
+    private static let counter = Counter()
+    private static let origin = DispatchTime.now().uptimeNanoseconds
+
+    static var identifier: Int { counter.next() }
 
     static func log(_ message: @autoclosure () -> String) {
         guard let handle else { return }
