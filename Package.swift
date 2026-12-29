@@ -27,7 +27,7 @@ let package = Package(
                 .linkedFramework("JavaScriptCore"),
                 .linkedFramework("CryptoKit"),
                 .linkedFramework("PDFKit"),
-                .linkedFramework("Compression"),
+                .linkedFramework("Compression", .when(platforms: [.iOS])),
                 .linkedLibrary("sqlite3")
             ]
         ),
