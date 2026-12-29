@@ -241,10 +241,12 @@ struct DictionaryRuleTests {
         #expect(loaded.first?.showRule == "@CSS:.x@text")
         #expect(loaded.first?.enabled == false)
 
-        try database.replaceDictRules([rule("唯一", url: "https://c.test", sort: 5)])
-        #expect(try database.loadDictRules().map(\.name) == ["唯一"])
-        try database.replaceDictRules([])
-        #expect(try database.loadDictRules().isEmpty)
+        try await database.replaceDictRules([rule("唯一", url: "https://c.test", sort: 5)])
+        let single = try await database.loadDictRules()
+        #expect(single.map(\.name) == ["唯一"])
+        try await database.replaceDictRules([])
+        let cleared = try await database.loadDictRules()
+        #expect(cleared.isEmpty)
     }
 
     @Test func librarySnapshotCarriesDictionaryRulesAndMergesByName() throws {

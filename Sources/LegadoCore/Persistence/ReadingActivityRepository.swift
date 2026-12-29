@@ -187,7 +187,7 @@ public struct ReadingActivityService: Sendable {
         return updated
     }
 
-    private func dailyTotals(_ records: [ReadRecord]) -> [String: Int64] {
+    func dailyTotals(_ records: [ReadRecord]) -> [String: Int64] {
         records.reduce(into: [String: Int64]()) { result, record in
             for (day, milliseconds) in record.dailyReadTimes where milliseconds > 0 {
                 result[day, default: 0] += milliseconds
@@ -327,7 +327,7 @@ public struct ReadingActivityService: Sendable {
         return date
     }
 
-    private static func dayKey(for date: Date, calendar: Calendar) -> String {
+    static func dayKey(for date: Date, calendar: Calendar) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
