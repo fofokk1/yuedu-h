@@ -663,8 +663,8 @@ struct ReaderRuleDictionaryView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
-                if !showsSystemDictionary {
-                    ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .primaryAction) {
+                    if !showsSystemDictionary {
                         Button("系统词典") { showsSystemDictionary = true }
                     }
                 }
