@@ -250,7 +250,11 @@ struct DictionaryRuleTests {
     }
 
     @Test func librarySnapshotCarriesDictionaryRulesAndMergesByName() throws {
-        let empty = try JSONDecoder().decode(LibrarySnapshot.self, from: Data("{}".utf8))
+        // Backups written before dictionary rules existed omit the `dictRules` key.
+        var legacyJSON = try JSONSerialization.jsonObject(with: LibrarySnapshot.encode(LibrarySnapshot())) as? [String: Any]
+        legacyJSON?.removeValue(forKey: "dictRules")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyJSON ?? [:])
+        let empty = try JSONDecoder().decode(LibrarySnapshot.self, from: legacyData)
         #expect(empty.dictRules.isEmpty)
 
         var local = LibrarySnapshot()
