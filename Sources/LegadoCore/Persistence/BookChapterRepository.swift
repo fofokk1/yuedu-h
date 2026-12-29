@@ -85,7 +85,7 @@ public actor InMemoryBookChapterRepository: BookChapterRepository {
     public func load(bookURL: String) -> [BookChapter] { values[bookURL] ?? [] }
     public func save(_ chapters: [BookChapter], bookURL: String) { values[bookURL] = chapters }
     public func remove(bookURL: String) { values[bookURL] = nil }
-    public func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) {
+    public func updateChapterMetadata(bookURL: String, chapterURL: String, title: String, imageURL: String?) throws {
         guard var chapters = values[bookURL], let index = chapters.firstIndex(where: { $0.url == chapterURL }) else { return }
         chapters[index].title = title
         if let imageURL { chapters[index].imageURL = imageURL }

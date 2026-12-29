@@ -56,7 +56,7 @@ struct BookChapterRepositoryTests {
         // The in-memory repository used by previews and tests follows the same rules.
         let memory = InMemoryBookChapterRepository()
         await memory.save(chapters, bookURL: "book")
-        await memory.updateChapterMetadata(bookURL: "book", chapterURL: "u2", title: "改2",
+        try await memory.updateChapterMetadata(bookURL: "book", chapterURL: "u2", title: "改2",
                                            imageURL: "https://img.test/2.jpg")
         let restored = await memory.load(bookURL: "book")
         #expect(restored.map(\.title) == ["原0", "原1", "改2"])
