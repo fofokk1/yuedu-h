@@ -60,7 +60,7 @@ final class RSSLibraryModel: ObservableObject {
         }
     }
 
-    private func trackWrite<T>(_ operation: () async throws -> T) async rethrows -> T {
+    private func trackWrite<T>(_ operation: @MainActor () async throws -> T) async rethrows -> T {
         activeWriteCount += 1
         defer {
             activeWriteCount -= 1
@@ -353,7 +353,7 @@ final class RSSLibraryModel: ObservableObject {
     }
     @discardableResult
     private func perform(isCurrent: () -> Bool = { true }, reportError: Bool = true,
-                         _ operation: () async throws -> Void) async -> String? {
+                         _ operation: @MainActor () async throws -> Void) async -> String? {
         activeOperations += 1
         isWorking = true
         defer { activeOperations -= 1; isWorking = activeOperations > 0 }
