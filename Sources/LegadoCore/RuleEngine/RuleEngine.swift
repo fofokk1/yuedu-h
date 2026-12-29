@@ -546,9 +546,22 @@ public struct RuleEngine: Sendable {
             let span = NSRange(range.full, in: rule)
             masked.replaceCharacters(in: span, with: String(repeating: " ", count: span.length))
         }
-        guard let pattern = Self.jsPipelineRegex,
-              let match = pattern.firstMatch(in: masked as String, range: NSRange(location: 0, length: masked.length)),
-              let full = Range(match.range, in: rule) else { return nil }
+        let maskedRule = masked as String
+        let searchRange = NSRange(location: 0, length: masked.length)
+        // A `{{...}}` or `@get:{...}` dynamic template can contain an inner
+        // `@js:` expression (for example `{{@js:result}}##a##b`). Those braces
+        // belong to the template rendered by `renderDynamicRule`, so they must
+        // not start a JavaScript pipeline.
+        let templateSpans = Self.dynamicRuleRegex?.matches(in: maskedRule, range: searchRange).map(\.range) ?? []
+        guard let pattern = Self.jsPipelineRegex else { return nil }
+        var selected: NSTextCheckingResult?
+        pattern.enumerateMatches(in: maskedRule, range: searchRange) { match, _, stop in
+            guard let match else { return }
+            if templateSpans.contains(where: { NSLocationInRange(match.range.location, $0) }) { return }
+            selected = match
+            stop.pointee = true
+        }
+        guard let match = selected, let full = Range(match.range, in: rule) else { return nil }
         let isInlineAtJS = match.range(at: 2).location != NSNotFound
         guard let scriptRange = Range(match.range(at: isInlineAtJS ? 2 : 1), in: rule) else { return nil }
         var scriptText = String(rule[scriptRange])

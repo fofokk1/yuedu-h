@@ -313,6 +313,52 @@ private final class RuleExecutionSyncResult<Value: Sendable>: @unchecked Sendabl
     }
 }
 
+/// Fires attempt deadlines from its own thread. Dispatch timers on a shared
+/// queue were starved whenever every pool thread was busy inside
+/// JavaScriptCore, letting a 20 ms deadline slip by many seconds.
+private final class RuleExecutionTimeoutScheduler: @unchecked Sendable {
+    static let shared = RuleExecutionTimeoutScheduler()
+
+    private let condition = NSCondition()
+    private var pending: [(deadline: UInt64, item: DispatchWorkItem)] = []
+    private var threadStarted = false
+
+    func schedule(after timeout: TimeInterval, _ item: DispatchWorkItem) {
+        let slack = UInt64(max(0, timeout) * 1_000_000_000)
+        let deadline = DispatchTime.now().uptimeNanoseconds + slack
+        condition.lock()
+        pending.append((deadline, item))
+        if !threadStarted {
+            threadStarted = true
+            let thread = Thread { [weak self] in self?.run() }
+            thread.name = "Legado.RuleTimeout"
+            thread.qualityOfService = .userInitiated
+            thread.stackSize = 256 * 1_024
+            thread.start()
+        }
+        condition.signal()
+        condition.unlock()
+    }
+
+    private func run() {
+        while true {
+            condition.lock()
+            while pending.isEmpty { condition.wait() }
+            var next = 0
+            for index in pending.indices where pending[index].deadline < pending[next].deadline { next = index }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if pending[next].deadline > now {
+                condition.wait(until: Date(timeIntervalSinceNow: Double(pending[next].deadline - now) / 1_000_000_000))
+                condition.unlock()
+                continue
+            }
+            let item = pending.remove(at: next).item
+            condition.unlock()
+            item.perform()
+        }
+    }
+}
+
 private protocol RuleExecutionRunnable: AnyObject, Sendable {
     func begin(workerToken: UUID) -> Bool
     func execute()
@@ -374,7 +420,7 @@ private final class RuleExecutionAttempt<Value: Sendable>: RuleExecutionRunnable
             timeoutWorkItem.cancel()
             return
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutWorkItem)
+        RuleExecutionTimeoutScheduler.shared.schedule(after: timeout, timeoutWorkItem)
         pool?.submit(self)
     }
 
@@ -2155,6 +2201,7 @@ public struct JavaScriptRuleEvaluator: Sendable {
         object?.setObject(getName, forKeyedSubscript: "getName" as NSString)
         object?.setObject(getAuthor, forKeyedSubscript: "getAuthor" as NSString)
         object?.setObject(getBookURL, forKeyedSubscript: "getBookUrl" as NSString)
+        object?.setObject(getBookURL, forKeyedSubscript: "getUrl" as NSString)
         object?.setObject(getCoverURL, forKeyedSubscript: "getCoverUrl" as NSString)
         object?.setObject(getTotal, forKeyedSubscript: "getTotalChapterNum" as NSString)
         object?.setObject(book?.name ?? "", forKeyedSubscript: "name" as NSString)

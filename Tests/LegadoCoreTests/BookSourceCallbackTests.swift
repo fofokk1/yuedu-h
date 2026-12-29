@@ -54,7 +54,7 @@ struct BookSourceCallbackTests {
         #expect(consumed.scriptRan)
 
         for falsy in ["false", "0", "0.0", "no", "not", "null", ""] {
-            source.ruleContent?.callBackJs = "(\(falsy))"
+            source.ruleContent?.callBackJs = "'\(falsy)'"
             let result = await service.gateButton(event: .clickCustomButton, source: source, book: book, chapter: chapter)
             #expect(result.shouldProceed, "expected \(falsy) to let the original action continue")
         }
