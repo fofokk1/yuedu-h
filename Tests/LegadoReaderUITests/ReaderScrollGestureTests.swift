@@ -1312,15 +1312,12 @@ final class ReaderScrollGestureTests: XCTestCase {
             (reader.value as? String ?? "").contains("chapter=69 ")
         }, evaluatedWith: nil)
         wait(for: [moved], timeout: 10)
+        // 跳转章节后右下角的「回到原章节」提示 0.1 秒后自动消失，无需手动点 X。
         let back = app.buttons["reader.returnToPosition"]
-        if !back.isHittable { showMenu() }
-        XCTAssertTrue(back.waitForExistence(timeout: 8))
-        back.tap()
-        let returned = expectation(for: NSPredicate { _, _ in
-            (try? self.value("position", in: reader)) == origin
-        }, evaluatedWith: nil)
-        wait(for: [returned], timeout: 10)
+        let dismissed = expectation(for: NSPredicate { _, _ in !back.exists }, evaluatedWith: nil)
+        wait(for: [dismissed], timeout: 8)
         XCTAssertFalse(back.exists)
+        XCTAssertTrue((reader.value as? String ?? "").contains("chapter=69 "))
     }
 
     func testForwardAndReverseFlicksKeepMomentumAcrossChapterInsertion() throws {

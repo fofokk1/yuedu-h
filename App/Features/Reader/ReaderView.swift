@@ -112,6 +112,8 @@ struct ReaderView: View {
     @State private var cloudLifecycle = ReaderProgressSyncLifecycle()
     @State private var checkedCloudBook: String?
     @State private var returnPoint: (chapter: BookChapter, position: Int)?
+    /// 跳转章节后右下角「回到原章节」提示的自动消失时间（0.1 秒）。
+    private static let returnPointAutoDismissNanoseconds: UInt64 = 100_000_000
     @State private var contentSearchQuery = ""
     @State private var readerPosition = 0
     @State private var readerPageRanges: [NSRange] = []
@@ -361,6 +363,11 @@ struct ReaderView: View {
                             .accessibilityLabel("关闭返回提示")
                     }
                     .font(.footnote).padding(10).background(.regularMaterial, in: Capsule()).padding()
+                    // 提示出现 0.1 秒后自动消失，无需手动点 X；消失前仍可点击返回或关闭。
+                    .task(id: "\(point.chapter.id)#\(point.position)") {
+                        do { try await Task.sleep(nanoseconds: ReaderView.returnPointAutoDismissNanoseconds) } catch { return }
+                        returnPoint = nil
+                    }
                 }
             }
             .overlay(alignment: .top) {
